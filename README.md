@@ -84,7 +84,16 @@ With Claude Code you can also run:
 claude mcp add compact-lab -- node /absolute/path/to/compact-lab-mcp/dist/index.js
 ```
 
-`npx -y compact-lab-mcp` also works as the command (published on npm).
+`npx -y compact-lab-mcp` also works as the command (published on npm). For shared or team configs, pin an exact
+version so every machine runs the same build and upgrades are a deliberate change:
+
+```json
+{
+  "mcpServers": {
+    "compact-lab": { "command": "npx", "args": ["-y", "compact-lab-mcp@1.0.0"] }
+  }
+}
+```
 
 `stdout` is reserved for JSON-RPC; all logging goes to `stderr`, so the server is safe to embed in any client.
 
