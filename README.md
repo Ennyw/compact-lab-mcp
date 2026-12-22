@@ -85,7 +85,7 @@ claude mcp add compact-lab -- node /absolute/path/to/compact-lab-mcp/dist/index.
 ```
 
 `npx -y compact-lab-mcp` also works as the command (published on npm). For shared or team configs, pin an exact
-version so every machine runs the same build and upgrades are a deliberate change:
+version so upgrades are a deliberate change:
 
 ```json
 {
