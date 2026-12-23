@@ -10,7 +10,7 @@ const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
 test("CLI --version and --help exit cleanly", () => {
   const version = execFileSync(process.execPath, [entry, "--version"], { encoding: "utf8" });
-  assert.equal(version.trim(), "1.0.0");
+  assert.equal(version.trim(), "1.0.1");
   const help = execFileSync(process.execPath, [entry, "--help"], { encoding: "utf8" });
   assert.match(help, /MCP server \(stdio\)/);
   assert.match(help, /COMPACT_LAB_COMPILER/);
@@ -57,5 +57,5 @@ test("stdio entry serves a full MCP session without polluting stdout", async () 
     await client.close().catch(() => {});
     removeDir(dir);
   }
-  assert.match(stderr, /compact-lab-mcp 1\.0\.0 running on stdio/);
+  assert.match(stderr, /compact-lab-mcp 1\.0\.1 running on stdio/);
 });

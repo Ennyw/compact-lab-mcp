@@ -90,7 +90,7 @@ version so upgrades are a deliberate change:
 ```json
 {
   "mcpServers": {
-    "compact-lab": { "command": "npx", "args": ["-y", "compact-lab-mcp@1.0.0"] }
+    "compact-lab": { "command": "npx", "args": ["-y", "compact-lab-mcp@1.0.1"] }
   }
 }
 ```
