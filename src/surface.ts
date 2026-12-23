@@ -82,7 +82,31 @@ Exit codes: 0 success, 1 failure, 2 cost/budget gate violation or usage error.
 }
 \`\`\`
 
+Files written by \`nite-zk save\` work too. They list circuits per contract, so
+pass the contract's source when the file covers more than one.
+
 See the \`compact-lab://zk-budget.schema.json\` resource for the schema.`;
+
+const CIRCUITS_SCHEMA = {
+  type: "object",
+  propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" },
+  additionalProperties: {
+    type: "object",
+    properties: {
+      maxK: {
+        type: "integer",
+        minimum: 0,
+        maximum: 100,
+        description: "Maximum allowed proving domain size (k) for this circuit.",
+      },
+      rows: { type: "number", description: "Recorded by nite-zk; not enforced." },
+      capacity: { type: "number", description: "Recorded by nite-zk; not enforced." },
+      relativeCost: { type: "number", description: "Recorded by nite-zk; not enforced." },
+    },
+    required: ["maxK"],
+    additionalProperties: false,
+  },
+};
 
 export const ZK_BUDGET_SCHEMA = JSON.stringify(
   {
@@ -94,29 +118,26 @@ export const ZK_BUDGET_SCHEMA = JSON.stringify(
       "Compact Lab also accepts a bare map of circuit name to maxK or { maxK }.",
     type: "object",
     properties: {
+      tool: { type: "string", description: "Tool that wrote the budget, e.g. nite-zk-profiler 0.2.6." },
       toolchain: {
         type: "string",
         description: "Toolchain series the budget was written for, e.g. 0.37.x.",
       },
-      circuits: {
+      generated: { type: "string", description: "When the budget was written." },
+      source: { type: "string", description: "Contract a single-contract budget describes." },
+      circuits: CIRCUITS_SCHEMA,
+      contracts: {
         type: "object",
-        propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" },
+        description: "Ceilings per contract, keyed by source path relative to the budget file (nite-zk 0.2.0+).",
         additionalProperties: {
           type: "object",
-          properties: {
-            maxK: {
-              type: "integer",
-              minimum: 0,
-              maximum: 100,
-              description: "Maximum allowed proving domain size (k) for this circuit.",
-            },
-          },
-          required: ["maxK"],
+          properties: { circuits: CIRCUITS_SCHEMA },
+          required: ["circuits"],
           additionalProperties: false,
         },
       },
     },
-    required: ["circuits"],
+    anyOf: [{ required: ["circuits"] }, { required: ["contracts"] }],
     additionalProperties: false,
   },
   null,

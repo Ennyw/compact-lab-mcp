@@ -72,7 +72,10 @@ export const readinessInputSchema = {
     .string()
     .min(1)
     .optional()
-    .describe("Optional nite-zk style zk-budget.json with per-circuit maxK ceilings."),
+    .describe(
+      "Optional nite-zk style zk-budget.json with per-circuit maxK ceilings. In artifact mode, a budget covering " +
+        "several contracts also needs source_file.",
+    ),
   max_k: z.number().int().min(0).max(100).optional().describe("Cost gate: fail if any circuit's k exceeds this value."),
   max_prover_bytes: z
     .number()
@@ -406,7 +409,11 @@ export async function getReadiness(
       let parsed: ParsedBudget;
       try {
         const raw = fs.readFileSync(budgetPath, "utf8");
-        parsed = parseBudget(raw, budgetPath);
+        const budgetSource = sourcePath ?? stats.sourcePath;
+        parsed = parseBudget(raw, budgetPath, {
+          ...(budgetSource !== undefined ? { sourcePath: budgetSource } : {}),
+          baseDirs: [path.dirname(budgetPath), baseDir],
+        });
       } catch (error) {
         const message =
           error instanceof BudgetError

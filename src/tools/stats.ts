@@ -43,7 +43,8 @@ export const circuitStatsInputSchema = {
     .min(1)
     .optional()
     .describe(
-      "Optional nite-zk style zk-budget.json ({ \"circuits\": { \"<name>\": { \"maxK\": N } } }). " +
+      "Optional nite-zk style zk-budget.json ({ \"circuits\": { \"<name>\": { \"maxK\": N } } }, or the " +
+        "per-contract \"contracts\" layout, which needs source_path when it covers several contracts). " +
         "Enforces declared per-circuit maxK ceilings.",
     ),
   max_k: z
@@ -163,7 +164,10 @@ export async function getCircuitStats(input: CircuitStatsInput): Promise<{
     let parsed: ParsedBudget;
     try {
       const raw = fs.readFileSync(budgetPath, "utf8");
-      parsed = parseBudget(raw, budgetPath);
+      parsed = parseBudget(raw, budgetPath, {
+        ...(sourcePath !== undefined ? { sourcePath } : {}),
+        baseDirs: [path.dirname(budgetPath), baseDir],
+      });
     } catch (error) {
       const message =
         error instanceof BudgetError
