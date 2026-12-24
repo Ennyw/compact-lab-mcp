@@ -1,6 +1,6 @@
 {
   "name": "compact-lab-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "mcpName": "io.github.Ennyw/compact-lab-mcp",
   "description": "MCP server and CLI for Midnight Compact build integrity and cost guardrails: compile contracts, parse diagnostics, measure and gate circuit costs, compare designs, check readiness, and probe the devnet.",
   "type": "module",

@@ -6,6 +6,8 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-23
+
 ### Fixed
 
 - `zk-budget.json` files written by `nite-zk save` 0.2.0 and later, which list
@@ -76,4 +78,5 @@ Midnight Compact dev loop, as an MCP server and CLI.
 - Live probe against `midnightntwrk/proof-server:9.0.2` plus the public Preview
   node and indexer (3/3 endpoints healthy).
 
+[1.0.1]: https://github.com/Ennyw/compact-lab-mcp/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Ennyw/compact-lab-mcp/releases/tag/v1.0.0
