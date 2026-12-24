@@ -6,6 +6,16 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `zk-budget.json` files written by `nite-zk save` 0.2.0 and later, which list
+  circuits per contract under `contracts`, are now read by `circuit_stats`,
+  `readiness`, `stats` and `check`. 1.0.0 rejected them with "does not declare
+  any circuit ceilings". The entry is chosen by the contract's source path; a
+  source the budget does not list, or a budget covering several contracts with
+  no source given, is an error.
+- The `compact-lab://zk-budget.schema.json` resource accepts the same files.
+
 ### Changed
 
 - The release workflow checks that the pushed tag matches the `package.json`

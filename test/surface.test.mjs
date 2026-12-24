@@ -39,7 +39,8 @@ test("MCP server exposes the guide and zk-budget schema resources", async () => 
     assert.equal(schema.contents?.[0]?.mimeType, "application/json");
     const parsed = JSON.parse(schema.contents?.[0]?.text ?? "{}");
     assert.match(parsed.title, /zk-budget/);
-    assert.deepEqual(parsed.required, ["circuits"]);
+    assert.deepEqual(parsed.anyOf, [{ required: ["circuits"] }, { required: ["contracts"] }]);
+    assert.ok(parsed.properties.contracts.additionalProperties.properties.circuits);
     assert.equal(parsed.properties.circuits.additionalProperties.properties.maxK.maximum, 100);
   } finally {
     await client.close();

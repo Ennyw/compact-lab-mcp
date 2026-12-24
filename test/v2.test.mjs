@@ -94,6 +94,105 @@ async function compileFake(dir, relSource = "contract/hello.compact", outputRel 
   return { result, stats: result.stats, outputDir: path.join(dir, "out", "hello") };
 }
 
+// Shape written by `nite-zk save` 0.2.0+ (budgetFrom in nite-zk-profiler).
+function niteZkBudget(contracts) {
+  return JSON.stringify({
+    tool: "nite-zk-profiler 0.2.6",
+    toolchain: "compactc 0.37.0",
+    generated: "2026-12-23T12:00:00.000Z",
+    contracts: Object.fromEntries(
+      Object.entries(contracts).map(([source, circuits]) => [
+        source,
+        {
+          circuits: Object.fromEntries(
+            Object.entries(circuits).map(([name, maxK]) => [
+              name,
+              { maxK, rows: 36, capacity: 2 ** maxK, relativeCost: 1 },
+            ]),
+          ),
+        },
+      ]),
+    ),
+  });
+}
+
+test("budget parsing picks the right contract from a nite-zk per-contract budget", () => {
+  const raw = niteZkBudget({ "src/pool.compact": { deposit: 14 }, "src/mint.compact": { mint: 11 } });
+  const base = path.resolve("budget-root");
+  const parse = (sourcePath, baseDirs = [base]) => parseBudget(raw, "b.json", { sourcePath, baseDirs });
+
+  const mint = parse(path.join(base, "src", "mint.compact"));
+  assert.deepEqual([...mint.circuits.entries()], [["mint", { maxK: 11 }]]);
+  assert.equal(mint.toolchain, "compactc 0.37.0");
+  assert.deepEqual(mint.warnings, []);
+
+  // Older nite-zk versions wrote paths relative to the working directory.
+  const other = path.resolve("elsewhere");
+  assert.deepEqual([...parse(path.join(base, "src", "pool.compact"), [other, base]).circuits.keys()], ["deposit"]);
+
+  // Same file name in another directory is a different contract.
+  assert.throws(() => parse(path.join(base, "other", "mint.compact")), /has no entry for .*src\/pool\.compact/);
+  assert.throws(() => parseBudget(raw, "b.json"), /covers 2 contracts .* pass the contract's source file/);
+});
+
+test("budget parsing handles single, Windows-style, unnamed and malformed per-contract budgets", () => {
+  const base = path.resolve("budget-root");
+  const only = parseBudget(niteZkBudget({ "src/a.compact": { x: 9 } }), "b.json");
+  assert.equal(only.circuits.get("x")?.maxK, 9);
+  assert.ok(only.warnings.some((warning) => warning.includes('"src/a.compact"')));
+
+  // A single entry is still not used for a different, named source.
+  const options = { sourcePath: path.join(base, "src", "b.compact"), baseDirs: [base] };
+  assert.throws(() => parseBudget(niteZkBudget({ "src/a.compact": { x: 9 } }), "b.json", options), /has no entry for/);
+
+  const windows = parseBudget(niteZkBudget({ "src\\b.compact": { y: 8 } }), "b.json", options);
+  assert.equal(windows.circuits.get("y")?.maxK, 8);
+  const unnamed = parseBudget(niteZkBudget({ "": { z: 7 } }), "b.json", options);
+  assert.equal(unnamed.circuits.get("z")?.maxK, 7);
+
+  assert.throws(() => parseBudget('{"contracts":{}}', "b.json"), BudgetError);
+  assert.throws(() => parseBudget('{"contracts":{"a.compact":{}}}', "b.json"), /no "circuits" object/);
+  assert.throws(() => parseBudget(niteZkBudget({ "a.compact": {} }), "b.json"), /does not declare any circuit ceilings/);
+});
+
+test("circuit_stats and readiness enforce a nite-zk per-contract budget", async () => {
+  const dir = makeTempDir();
+  try {
+    await withEnv({ COMPACT_LAB_COMPILER: fakeCompilerPath }, async () => {
+      await compileFake(dir);
+      const write = (maxK) =>
+        fs.writeFileSync(
+          path.join(dir, "zk-budget.json"),
+          niteZkBudget({ "contract/hello.compact": { increment: maxK, reset: 8 }, "contract/other.compact": { increment: 1 } }),
+          "utf8",
+        );
+      const stats = (extra) =>
+        getCircuitStats({ output_dir: "out/hello", budget_file: "zk-budget.json", working_dir: dir, ...extra });
+      const ready = (extra) =>
+        getReadiness({ budget_file: "zk-budget.json", working_dir: dir, check_devnet: false, ...extra });
+
+      write(11);
+      const passed = await stats({ source_path: "contract/hello.compact" });
+      assert.equal(passed.result.budgetGate?.ok, true, passed.text);
+      assert.equal(passed.isError, false);
+      const noSource = await stats({});
+      assert.equal(noSource.result.ok, false);
+      assert.match(noSource.text, /covers 2 contracts/);
+
+      write(10);
+      const failed = await stats({ source_path: "contract/hello.compact" });
+      assert.equal(failed.result.budgetGate?.ok, false);
+      assert.equal(failed.result.budgetGate?.violations[0]?.circuit, "increment");
+      const artifacts = await ready({ output_dir: "out/hello", source_file: "contract/hello.compact" });
+      assert.equal(artifacts.result.budgetGate?.ok, false);
+      const compiled = await ready({ source_path: "contract/hello.compact" });
+      assert.equal(compiled.result.budgetGate?.ok, false);
+    });
+  } finally {
+    removeDir(dir);
+  }
+});
+
 test("budget evaluation enforces per-circuit maxK and notes unknown k, stale and undeclared circuits", async () => {
   const dir = makeTempDir();
   try {

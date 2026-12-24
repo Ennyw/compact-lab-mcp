@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { CircuitStatsResult } from "./stats.js";
 
 /**
@@ -7,6 +9,13 @@ import type { CircuitStatsResult } from "./stats.js";
  *   {
  *     "toolchain": "0.31.x",
  *     "circuits": { "proveMembership": { "maxK": 16 } }
+ *   }
+ *
+ * and the per-contract layout `nite-zk save` has written since 0.2.0, keyed by
+ * source path relative to the budget file:
+ *
+ *   {
+ *     "contracts": { "src/pool.compact": { "circuits": { "deposit": { "maxK": 14 } } } }
  *   }
  *
  * Compact Lab deliberately does not re-implement nite-zk's cost model: it reads
@@ -63,11 +72,86 @@ function asMaxK(value: unknown): number | undefined {
   return raw;
 }
 
+export interface ParseBudgetOptions {
+  /** Contract being checked; selects its entry in a per-contract budget. */
+  sourcePath?: string;
+  /** Directories that `contracts` keys may be relative to, in order of preference. */
+  baseDirs?: string[];
+}
+
+function canonicalPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
 /**
- * Parse a nite-zk style budget. Tolerates a bare map of circuit -> maxK (or
- * circuit -> { maxK }) when no top-level `circuits` object is present.
+ * Pick one contract's circuits from a per-contract budget. A contract is never
+ * checked against another contract's ceilings: when the right entry is not
+ * clear, this fails instead of guessing.
  */
-export function parseBudget(raw: string, label = "zk-budget.json"): ParsedBudget {
+function selectContract(
+  contracts: Record<string, unknown>,
+  label: string,
+  options: ParseBudgetOptions,
+): { circuits: Record<string, unknown>; warnings: string[] } {
+  const names = Object.keys(contracts);
+  if (names.length === 0) {
+    throw new BudgetError(`${label} does not declare any circuit ceilings ("contracts" is empty)`);
+  }
+  const listed = names.map((name) => `"${name}"`).join(", ");
+  const warnings: string[] = [];
+  let selected: string | undefined;
+
+  if (options.sourcePath !== undefined) {
+    const target = canonicalPath(options.sourcePath);
+    for (const baseDir of options.baseDirs ?? [process.cwd()]) {
+      selected = names.find(
+        (name) =>
+          name !== "" &&
+          path.relative(canonicalPath(path.resolve(baseDir, name.replaceAll("\\", "/"))), target) === "",
+      );
+      if (selected !== undefined) break;
+    }
+    // nite-zk keeps a budget that never recorded its source under an empty key.
+    if (selected === undefined && names.includes("")) selected = "";
+    if (selected === undefined) {
+      throw new BudgetError(
+        `${label} has no entry for ${options.sourcePath} (contracts in the budget: ${listed})`,
+      );
+    }
+  } else if (names.length === 1) {
+    selected = names[0]!;
+    if (selected !== "") {
+      warnings.push(
+        `no source file was given, so the budget's only contract "${selected}" was used; pass the source to confirm it matches`,
+      );
+    }
+  } else {
+    throw new BudgetError(
+      `${label} covers ${names.length} contracts (${listed}); pass the contract's source file so the right one is used`,
+    );
+  }
+
+  const entry = contracts[selected];
+  if (!isRecord(entry) || !isRecord(entry.circuits)) {
+    throw new BudgetError(`${label} has no "circuits" object for contract "${selected}"`);
+  }
+  return { circuits: entry.circuits, warnings };
+}
+
+/**
+ * Parse a nite-zk style budget: the per-contract `contracts` layout, a
+ * top-level `circuits` object, or a bare map of circuit -> maxK (or
+ * circuit -> { maxK }). Like nite-zk, `contracts` wins when both are present.
+ */
+export function parseBudget(
+  raw: string,
+  label = "zk-budget.json",
+  options: ParseBudgetOptions = {},
+): ParsedBudget {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -82,11 +166,21 @@ export function parseBudget(raw: string, label = "zk-budget.json"): ParsedBudget
 
   const warnings: string[] = [];
   const toolchain = typeof parsed.toolchain === "string" ? parsed.toolchain : undefined;
-  const source = isRecord(parsed.circuits) ? parsed.circuits : parsed;
+  let source = parsed;
+  let isBareMap = false;
+  if (isRecord(parsed.contracts)) {
+    const selected = selectContract(parsed.contracts, label, options);
+    source = selected.circuits;
+    warnings.push(...selected.warnings);
+  } else if (isRecord(parsed.circuits)) {
+    source = parsed.circuits;
+  } else {
+    isBareMap = true;
+  }
   const circuits = new Map<string, BudgetCircuit>();
 
   for (const [name, value] of Object.entries(source)) {
-    if (!isRecord(parsed.circuits) && ["toolchain", "schema", "version", "contracts"].includes(name)) {
+    if (isBareMap && ["toolchain", "schema", "version", "contracts"].includes(name)) {
       continue;
     }
     const maxK = asMaxK(value);
