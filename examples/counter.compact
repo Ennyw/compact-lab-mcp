@@ -1,0 +1,11 @@
+pragma language_version 0.29;
+
+export ledger count: Opaque<"string">;
+
+export circuit increment(amount: Opaque<"string">): [] {
+  count = disclose(amount);
+}
+
+export circuit reset(): [] {
+  count = disclose("0");
+}

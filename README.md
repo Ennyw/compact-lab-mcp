@@ -394,6 +394,8 @@ test/
   *.test.mjs                 node:test suites (unit, tool, CLI, MCP, packaging, stdio end-to-end)
 examples/hello.compact      minimal valid contract
 examples/broken.compact     intentionally invalid contract for failure-path verification
+examples/counter.compact    simple counter contract (increment / reset)
+examples/vote.compact       simple voting contract (tally a choice)
 examples/zk-budget.example.json
 .github/workflows/ci.yml    cross-platform tests + real toolchain (Linux/macOS) + live proof server
 .github/workflows/release.yml  tagged releases to npm with provenance
@@ -401,6 +403,24 @@ server.json                 MCP Registry manifest
 CHANGELOG.md  CONTRIBUTING.md  RELEASING.md  SECURITY.md
 CI.md  STRATEGY.md  SUPPORT.md
 ```
+
+## Example contracts
+
+`examples/counter.compact` and `examples/vote.compact` are small, realistic Compact
+contracts beyond `hello.compact`:
+
+| Contract | Circuits | What it does |
+| --- | --- | --- |
+| `counter.compact` | `increment`, `reset` | A counter with `increment(amount)` and `reset()` circuits |
+| `vote.compact` | `vote` | A single-choice vote with `vote(choice)` circuit |
+
+Expected `k`/`rows` under Compact 0.37 are measured by CI with the real Compact toolchain
+(the toolchain's `zkir` binary, since Compact 0.37 omits per-circuit metrics from
+`compact compile` output). They are not hardcoded here; `hello.compact` measured
+`k=6`, `rows=36` on the real 0.37 toolchain in CI. Both new contracts are compiled in
+`test/examples.test.mjs` against the fake compiler to verify they produce valid circuits,
+and are candidates for the real-toolchain CI job so their `k`/`rows` are tracked as the
+toolchain evolves.
 
 Design notes:
 

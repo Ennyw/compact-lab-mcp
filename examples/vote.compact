@@ -1,0 +1,7 @@
+pragma language_version 0.29;
+
+export ledger tally: Opaque<"string">;
+
+export circuit vote(choice: Opaque<"string">): [] {
+  tally = disclose(choice);
+}
