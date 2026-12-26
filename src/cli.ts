@@ -1,3 +1,6 @@
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { renderReportPage } from "./lib/report-page.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 import { compareDesigns } from "./tools/compare.js";
 import { compileContract, formatCompileResultText } from "./tools/compile.js";
@@ -18,6 +21,7 @@ Usage:
   compact-lab-mcp stats <outputDir> [options]  Inspect compiled artifacts / diff a baseline
   compact-lab-mcp check <source|outDir> [opts] One-verdict readiness check (artifacts + gates + devnet)
   compact-lab-mcp compare <a.compact> <b.compact> [options]  Compile and compare two designs
+  compact-lab-mcp report <outputDir> [--out <file>]  Draw what each proof costs, as a web page
   compact-lab-mcp doctor [--self-test] [--json]  Check compiler setup / run compile self-test
   compact-lab-mcp devnet [options]             Probe node, indexer and proof server
   compact-lab-mcp --help | --version
@@ -59,6 +63,9 @@ Compare options:
   --compiler-version <v>    Toolchain version (+v) for the compact CLI
   --timeout-ms <n>          Per-compile timeout in milliseconds (1000-600000)
   --json                    Print structured JSON
+
+Report options:
+  --out <file>              Where to write the page (default: compact-report.html)
 
 Devnet options:
   --node-url <url>          Node JSON-RPC URL        (env MIDNIGHT_NODE_URL, default http://localhost:9944)
@@ -345,6 +352,22 @@ async function runCompare(argv: string[]): Promise<number> {
   return outcome.result.ok ? 0 : 1;
 }
 
+async function runReport(argv: string[]): Promise<number> {
+  const { positionals, values } = parseCommandArgs(argv, ["--out"], []);
+  if (positionals.length !== 1) throw new CliUsageError("report expects exactly one <outputDir> path");
+  const { result, text } = await getCircuitStats({ output_dir: positionals[0]! });
+  if (!result.ok) {
+    writeErr(text);
+    return 1;
+  }
+  const out = path.resolve(values.get("--out") ?? "compact-report.html");
+  await fsp.writeFile(out, renderReportPage(path.basename(path.resolve(positionals[0]!)), result), "utf8");
+  const measured = result.circuits.filter((circuit) => circuit.k !== undefined && circuit.rows !== undefined).length;
+  writeOut(`Wrote ${out} (${measured} of ${result.circuits.length} circuits drawn)`);
+  for (const warning of result.warnings) writeErr(`warning: ${warning}`);
+  return 0;
+}
+
 async function runDoctor(argv: string[]): Promise<number> {
   const { positionals, booleans } = parseCommandArgs(argv, [], ["--json", "--self-test"]);
   if (positionals.length > 0) throw new CliUsageError("doctor takes no positional arguments");
@@ -411,6 +434,8 @@ export async function runCli(argv: string[]): Promise<number> {
         return await runCheck(rest);
       case "compare":
         return await runCompare(rest);
+      case "report":
+        return await runReport(rest);
       case "doctor":
         return await runDoctor(rest);
       case "devnet":
