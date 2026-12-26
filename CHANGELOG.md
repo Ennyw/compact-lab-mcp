@@ -6,6 +6,14 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `compact-lab-mcp report <outputDir>` draws what each proof costs as a
+  self-contained web page. Every circuit is a box whose volume is the size of
+  its proof (2^k), filled to the rows it uses, so you can see which circuits are
+  a small cut away from a proof half the size.
+- `examples/raffle.compact`, a private raffle with circuits of several sizes.
+
 ## [1.1.0] — 2026-12-26
 
 ### Added

@@ -49,6 +49,17 @@ node dist/index.js doctor --self-test                       # find compiler + ru
 node dist/index.js devnet                                   # probe the local devnet stack
 ```
 
+### See what each proof costs
+
+```bash
+node dist/index.js compile examples/raffle.compact --output-dir raffle-build --skip-zk
+node dist/index.js report raffle-build --out raffle.html
+```
+
+![The report for examples/raffle.compact: five glass boxes, the biggest for enterBonusRound, each filled to the rows it uses](docs/report.png)
+
+A proof always covers a power of two rows, full or not, so you pay for the box and not for what's in it. The report draws every circuit at its true size, says how many rows to cut for a proof half as big, and lets you drag the row count to see where the next jump is. It says so when rows aren't what sets `k`, because then trimming them may not help. The page is one file that loads nothing from the internet.
+
 `compare` compiles into temporary directories that are cleaned up afterwards; `check <source>` compiles into `<source dir>/managed/<name>` (or `--output-dir`); `stats` and `check <dir>` are read-only.
 
 Output lands in `examples/managed/hello/` by default, matching the `managed/<contract>` layout used by Midnight tooling. The equivalent MCP call is:

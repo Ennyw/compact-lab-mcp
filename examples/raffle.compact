@@ -1,0 +1,63 @@
+// A private raffle: buy a ticket without showing which one is yours, then
+// prove you hold the winning ticket without saying who you are.
+pragma language_version >= 0.20;
+
+import CompactStandardLibrary;
+
+export enum Stage { selling, drawn, claimed }
+
+export ledger stage: Stage;
+export ledger organiser: Bytes<32>;
+export ledger tickets: HistoricMerkleTree<10, Bytes<32>>;
+export ledger sold: Counter;
+export ledger spent: Set<Bytes<32>>;
+export ledger winner: Bytes<32>;
+
+witness secretKey(): Bytes<32>;
+witness ticketPath(ticket: Bytes<32>): MerkleTreePath<10, Bytes<32>>;
+
+constructor() {
+  stage = Stage.selling;
+  organiser = disclose(publicKey(secretKey()));
+}
+
+export circuit publicKey(sk: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "raffle:key"), sk]);
+}
+
+circuit ticketOf(sk: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "raffle:ticket"), sk]);
+}
+
+export circuit buyTicket(): [] {
+  assert(stage == Stage.selling, "Tickets are no longer on sale");
+  tickets.insert(disclose(ticketOf(secretKey())));
+  sold.increment(1);
+}
+
+export circuit draw(ticket: Bytes<32>): [] {
+  assert(stage == Stage.selling, "Already drawn");
+  assert(organiser == publicKey(secretKey()), "Only the organiser can draw");
+  winner = disclose(ticket);
+  stage = Stage.drawn;
+}
+
+export circuit enterBonusRound(): [] {
+  const sk = secretKey();
+  const path = ticketPath(ticketOf(sk));
+  assert(path.leaf == ticketOf(sk), "That isn't your ticket");
+  assert(tickets.checkRoot(disclose(merkleTreePathRoot<10, Bytes<32>>(path))), "No such ticket");
+  const pass = persistentHash<Vector<2, Bytes<32>>>([pad(32, "raffle:bonus"), sk]);
+  assert(!spent.member(disclose(pass)), "Already entered");
+  spent.insert(disclose(pass));
+}
+
+export circuit claim(): [] {
+  assert(stage == Stage.drawn, "Nothing to claim yet");
+  assert(winner == ticketOf(secretKey()), "This isn't the winning ticket");
+  stage = Stage.claimed;
+}
+
+export circuit countSold(): Uint<64> {
+  return sold;
+}
