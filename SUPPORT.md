@@ -8,7 +8,7 @@ Compact Lab is tested on Windows, Linux and macOS and written to be platform-neu
 | --- | --- | --- | --- |
 | MCP stdio server, CLI, `circuit_stats`, `readiness` (artifact mode), `devnet_status` | **Verified** (npm test on a Windows machine, Node 26; CI on `windows-latest` Node 22) | **Verified** (CI `ubuntu-latest` Node 22) | **Verified** (CI `macos-latest` Node 22) |
 | Compiler discovery | `compact.cmd/.exe/.bat` on `PATH` (ignores `System32\compact.exe`), `compactc.*`, then WSL2; or `COMPACT_LAB_COMPILER` override | **Verified in CI** with the real Compact toolchain (`compact 0.5.3`, compiler 0.37.0) | **Verified in CI** with the real Compact toolchain (`compact 0.5.3`, compiler 0.37.0); or override |
-| Compiling through a real Compact compiler | Through WSL2 (`wsl.exe -- bash -lc …` with `wslpath`) or a wrapper on `COMPACT_LAB_COMPILER`; **not yet run with a real compiler on Windows** (dev machine has no WSL distro) | **Verified in CI** (`compact compile +0.37.0` on real contracts, `k`/`rows` measured with bundled `zkir-v3`) | **Verified in CI** (same real-toolchain checks as Linux) |
+| Compiling through a real Compact compiler | **Verified in CI** through WSL2 (`wsl.exe --exec bash -lc …` with `wslpath`; Ubuntu 24.04, compiler 0.38.0); or a wrapper on `COMPACT_LAB_COMPILER` | **Verified in CI** (`compact compile +0.37.0` on real contracts, `k`/`rows` measured with bundled `zkir-v3`) | **Verified in CI** (same real-toolchain checks as Linux) |
 | `.cmd`/`.bat` wrapper compilers | Tested (including spaces and `&` in paths) | Not applicable | Not applicable |
 | `.js`/`.mjs`/`.cjs` wrapper compilers | Tested (`fake-compact.mjs` test double) | Supported (same mechanism) | Supported (same mechanism) |
 | Local devnet with proof server | Not tested (Docker not available on dev machine); `devnet_status` mock-tested | **Verified in CI** against the real `midnightntwrk/proof-server:9.0.2` Docker image plus public Preview node and indexer (3/3 healthy) | Expected with `midnight-examples` (`npm run env:up`) or the `midnightntwrk/proof-server:9.0.2` Docker image |
@@ -49,7 +49,7 @@ Paste the `Compact Lab self-test` block into bug reports. Set `COMPACT_LAB_COMPI
 
 - `k`/`rows` measurement needs the toolchain's `zkir`/`zkir-v3`/`zkir-v4` binary (or `COMPACT_LAB_ZKIR`). When it is unavailable, artifacts still get sizes and integrity checks and `k`/`rows` are reported as unknown, and any gate or budget that needs them fails.
 - The compile cache is keyed by the absolute output path and stored in a per-user directory under the OS temp directory; `circuit_stats` on copied artifacts gets `k`/`rows` by re-measuring the `.zkir` files with `zkir`, or omits them if no matching toolchain binary is found.
-- Windows compilation is exercised with the test double and wrapper mechanism, not yet with a real Compact compiler (no WSL distro on the development machine); Linux and macOS are verified in CI with the real Compact 0.37.0 toolchain.
+- CI covers one WSL2 distro (Ubuntu 24.04). Linux is verified with Compact 0.37.0 and 0.38.0, macOS and Windows with 0.38.0 ([CI runs](https://github.com/Ennyw/compact-lab-mcp/actions/workflows/ci.yml)). The experimental `--feature-ledger-10` compiler flag cannot be passed through.
 - `devnet_status` performs read-only HTTP probes; it does not start Docker or a devnet. A full `midnight-examples` compose devnet and Preprod/Mainnet (with a Blockfrost `project_id`) are not yet exercised in CI.
 - MCP transport is local stdio only; there is no hosted/remote HTTP transport.
 

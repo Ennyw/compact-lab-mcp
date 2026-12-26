@@ -415,7 +415,7 @@ Design notes:
 npm test   # builds, then runs node --test test/*.test.mjs
 ```
 
-**CI is green** (run [`50019105455`](https://github.com/Ennyw/compact-lab-mcp/actions/runs/50019105455), December 2026) across all jobs:
+Every pull request runs the tests plus real compiles with Compact 0.37.0 and 0.38.0 on Linux, and with 0.38.0 on macOS and on Windows through WSL2 ([CI runs](https://github.com/Ennyw/compact-lab-mcp/actions/workflows/ci.yml)). The numbers below come from the first full run (run [`50019105455`](https://github.com/Ennyw/compact-lab-mcp/actions/runs/50019105455), December 2026):
 
 - **Tests on Ubuntu, Windows and macOS (Node 22):** all 67 tests passed on each OS (the packaging and resource/prompt surface tests run everywhere). The first run caught a real macOS bug (temp dirs reported as `/var/…` while the CLI realpaths to `/private/var/…`), now fixed in the test helper. The test job also builds the npm tarball, installs it and runs the installed `compact-lab-mcp` binary.
 - **Real Compact toolchain 0.37.0 on Ubuntu and macOS:** `doctor --self-test` passed on both (real compile probe, manifest verified); a real compile of `examples/hello.compact` produced `storeMessage` with **`k=6`, `rows=36`**; `stats` read the same values back from the compile cache with 8/8 manifest files ok, `stale: false` and no warnings; `zk-budget.json` gates passed with exit 0 for `maxK: 6` and failed with exit 2 for `maxK: 5` (`circuit "storeMessage": k=6 exceeds budget maxK 5`); `check --no-devnet` returned `READY`; `compare` ran cleanly and returned `equal`.
@@ -428,7 +428,7 @@ The test suite covers: diagnostics parsing (real Compact output shapes, ANSI/CRL
 
 **Real artifacts checked:** `circuit_stats` was also run against the real compiled `leaderboard` output from `midnightntwrk/midnight-examples` (compiler 0.37.0, language 0.29.0, runtime 0.22.0): all 12 manifest files matched their sizes and SHA-256 hashes, three circuits were reported (including the pure, proof-less `ownerCommitment` with no key files), and 21.51 MB of prover keys were summed correctly. That run caught a real bug — plain `JSON.parse` rounded u64 `maxval: 18446744073709551615` to `18446744073709552000` — which is now fixed by preserving unsafe integer tokens and covered by a regression test.
 
-**Remaining honest limitations:** development happened on a Windows machine with no WSL distribution, Docker, virtualization, or native Compact compiler, so Windows compilation through a real compiler is still unexercised (the path is covered by unit tests and the `.mjs`/`.cmd` wrapper mechanism works end-to-end). Linux and macOS are verified in CI against the real toolchain. `devnet_status` is verified live against public Preview and a real local proof server, not yet against a full `midnight-examples` compose devnet or Preprod/Mainnet with a Blockfrost key. `deploy_contract`/`call_circuit` are not implemented.
+**Remaining honest limitations:** Windows compilation is verified on one WSL2 distro (Ubuntu 24.04). `devnet_status` is verified live against public Preview and a real local proof server, not yet against a full `midnight-examples` compose devnet or Preprod/Mainnet with a Blockfrost key. `deploy_contract`/`call_circuit` are not implemented.
 
 ## Roadmap
 
