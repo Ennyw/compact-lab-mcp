@@ -241,7 +241,9 @@ export function runCommand(
     child.stderr?.on("data", (chunk: Buffer) => append(chunk, "stderr"));
 
     child.on("error", (error) => finish(null, null, error.message));
-    child.on("close", (code, signal) => finish(code, signal));
+    // taskkill makes Windows report exit code 1 for a command we stopped, which
+    // would look like the command's own result.
+    child.on("close", (code, signal) => finish(timedOut || cancelled ? null : code, signal));
 
     timer = setTimeout(() => {
       timedOut = true;

@@ -336,7 +336,8 @@ jobs:
       - name: Self-test, compile, inspect and gate through WSL
         shell: bash
         run: |
-          set -uo pipefail
+          # The broken contract is meant to fail; exit codes are asserted below.
+          set +e
           mkdir -p "build/with space"
           node dist/index.js doctor --self-test --json > build/doctor.json; echo "$?" > build/doctor.exit
           node dist/index.js compile examples/hello.compact --output-dir "build/with space/hello" --compiler-version "$COMPACT_VERSION" --json > build/compile.json; echo "$?" > build/compile.exit
@@ -351,6 +352,7 @@ jobs:
           console.log(doctor.selfTest?.report ?? doctor);
           const compile = json('compile');
           console.log(JSON.stringify({ ...compile, stats: undefined }, null, 2));
+          for (const name of ['stats', 'broken']) console.log(name, exit(name), JSON.stringify(json(name).diagnostics ?? json(name).warnings));
           assert.equal(doctor.compiler.kind, 'wsl');
           assert.equal(exit('doctor'), 0);
           assert.equal(exit('compile'), 0);
@@ -363,6 +365,7 @@ jobs:
           assert.equal(json('broken').diagnostics[0].line, 7);
           console.log('WSL2 CHECKS PASSED');
           NODE
+          exit "$?"
 
       - name: Upload WSL output
         if: always()
