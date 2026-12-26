@@ -4,13 +4,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { SERVER_VERSION } from "../dist/version.js";
 import { fakeCompilerPath, makeTempDir, removeDir, writeProjectSource } from "./helpers/env.mjs";
 
 const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
 test("CLI --version and --help exit cleanly", () => {
   const version = execFileSync(process.execPath, [entry, "--version"], { encoding: "utf8" });
-  assert.equal(version.trim(), "1.0.0");
+  assert.equal(version.trim(), SERVER_VERSION);
   const help = execFileSync(process.execPath, [entry, "--help"], { encoding: "utf8" });
   assert.match(help, /MCP server \(stdio\)/);
   assert.match(help, /COMPACT_LAB_COMPILER/);
@@ -57,5 +58,5 @@ test("stdio entry serves a full MCP session without polluting stdout", async () 
     await client.close().catch(() => {});
     removeDir(dir);
   }
-  assert.match(stderr, /compact-lab-mcp 1\.0\.0 running on stdio/);
+  assert.ok(stderr.includes(`compact-lab-mcp ${SERVER_VERSION} running on stdio`));
 });
