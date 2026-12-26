@@ -85,12 +85,13 @@ claude mcp add compact-lab -- node /absolute/path/to/compact-lab-mcp/dist/index.
 ```
 
 `npx -y compact-lab-mcp` also works as the command (published on npm). For shared or team configs, pin an exact
-version so upgrades are a deliberate change:
+version so upgrades are a deliberate change (replace `VERSION` with one from
+[npm](https://www.npmjs.com/package/compact-lab-mcp?activeTab=versions)):
 
 ```json
 {
   "mcpServers": {
-    "compact-lab": { "command": "npx", "args": ["-y", "compact-lab-mcp@1.0.0"] }
+    "compact-lab": { "command": "npx", "args": ["-y", "compact-lab-mcp@VERSION"] }
   }
 }
 ```

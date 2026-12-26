@@ -6,6 +6,8 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-26
+
 ### Added
 
 - Compact 0.38 (language 0.30) support, checked in CI next to 0.37.
@@ -117,4 +119,5 @@ Midnight Compact dev loop, as an MCP server and CLI.
 - Live probe against `midnightntwrk/proof-server:9.0.2` plus the public Preview
   node and indexer (3/3 endpoints healthy).
 
+[1.1.0]: https://github.com/Ennyw/compact-lab-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Ennyw/compact-lab-mcp/releases/tag/v1.0.0
