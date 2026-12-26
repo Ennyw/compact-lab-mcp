@@ -100,6 +100,7 @@ version so upgrades are a deliberate change:
 ### MCP resources and prompts
 
 - **Resources:** `compact-lab://guide` (tools, workflow, CLI, environment and budget reference) and `compact-lab://zk-budget.schema.json` (JSON Schema for nite-zk budget files).
+- **Last compile:** `compact-lab://last-compile` (circuits, `k`/`rows`, artifact stats and diagnostics) and `compact-lab://last-compile/diagnostics` (errors and warnings only). Both are JSON, live in memory for the current session, and cover `compile_contract` and `readiness` calls that compile.
 - **Prompts:** `audit_contract_cost`, `compare_contract_designs`, and `preflight_contract` — reusable workflows that tell the agent which tools to call in which order and how to report the result.
 
 ## Tools
@@ -127,7 +128,7 @@ What comes back:
 - **Compiler identity**: command, kind (`compact` / `compactc` / `wsl`), resolved version.
 - **Raw output** when compilation fails, so the agent can always see the original transcript (capped and flagged when truncated).
 
-Failure `errorCode` values: `invalid_input`, `source_not_found`, `compiler_not_found`, `compile_failed`, `timeout`. A compile failure still includes all parsed diagnostics and any circuit announcements printed before the error.
+Failure `errorCode` values: `invalid_input`, `source_not_found`, `compiler_not_found`, `compile_failed`, `timeout`, `cancelled`. A compile failure still includes all parsed diagnostics and any circuit announcements printed before the error.
 
 ### `circuit_stats`
 
@@ -157,7 +158,7 @@ If the manifest is absent, directories are scanned and sizes reported as `comput
 
 **k and rows:** `k` and `rows` are not stored in the compiled artifacts. Compact Lab gets them in two ways:
 
-1. **From compiler output** (`circuit "name" (k=…, rows=…)`), cached in the OS temp directory keyed by the absolute output path. `circuit_stats` reads the cache back only if `contract-info.json` and `contract-manifest.json` are byte-identical to when the cache entry was written.
+1. **From compiler output** (`circuit "name" (k=…, rows=…)`), cached in a per-user directory under the OS temp directory, keyed by the absolute output path. `circuit_stats` reads the cache back only if `contract-info.json`, `contract-manifest.json` and the `.zkir` files are byte-identical to when the cache entry was written.
 2. **By measuring the `.zkir` files** with `zkir mock-compile-many` from the same Compact toolchain version (picked by the `.zkir` IR major version: `zkir` for IR 2, `zkir-v3` for IR 3, `zkir-v4` for IR 4). This is required for Compact 0.37+, whose `compact compile` prints only `Compiling N circuits:`. `compile_contract` does this automatically after a build; `circuit_stats` does it on demand for outputs built elsewhere (e.g. copied artifacts) when the toolchain is installed. Measurement failures are non-fatal: `k`/`rows` stay unknown (noted by gates/budgets) and the compile itself still succeeds.
 
 **Baseline diff:** with `baseline_dir`, the result gains a `baseline` object listing added/removed/changed/unchanged circuits with deltas for `k`, `rows`, prover/verifier/zkir bytes, plus total deltas for prover/verifier/zkir/bzkir/contract bytes and disk usage. This is the raw material for "did my contract change make proving more expensive?" or a CI cost gate.
@@ -175,7 +176,7 @@ If the manifest is absent, directories are scanned and sizes reported as `comput
 }
 ```
 
-Violation codes are `max-k`, `max-prover-bytes`, `growth` and `missing-baseline`. Only circuits present in both builds count as growth; `fail_on_growth` requires `baseline_dir`. `max_k` can only check circuits whose `k` is known (from compiler output, the compile cache, or `zkir` measurement), and notes any it could not check. An added circuit is noted, not treated as growth. A failed gate still returns the full stats and `structuredContent.ok: true`, `gate.ok: false`; the MCP tool result sets `isError: true` and the CLI exits with code `2`. A passing gate prints e.g. `Cost gate: PASSED (max-k 11, max-prover-bytes 3.0 KB)`.
+Violation codes are `max-k`, `max-prover-bytes`, `growth` and `missing-baseline`, plus `unknown-k`, `missing-prover-keys` and `growth-unverified` when a threshold could not be checked. Only circuits present in both builds count as growth; `fail_on_growth` requires `baseline_dir`. **A gate never passes because something was not measured:** it fails if a circuit's `k` is unknown, or if `max_prover_bytes` is set on a build without prover keys (`--skip-zk`). Pure circuits produce no proof and are exempt. An added circuit is noted, not treated as growth. A failed gate still returns the full stats and `structuredContent.ok: true`, `gate.ok: false`; the MCP tool result sets `isError: true` and the CLI exits with code `2`. A passing gate prints e.g. `Cost gate: PASSED (max-k 11, max-prover-bytes 3.0 KB)`.
 
 **nite-zk budget interop:** `budget_file` reads the same format as [`@nite-framework/nite-zk-profiler`](https://www.npmjs.com/package/@nite-framework/nite-zk-profiler):
 
@@ -202,13 +203,13 @@ Files written by `nite-zk save` (0.2.0 and later) list circuits per contract, ke
 
 Compact Lab uses the entry for the contract you are checking, so pass its source (`source_path`, `source_file` for `readiness` on existing artifacts, or `--source` on the CLI). Without a source, a budget with one contract is used with a note, and a budget with several is an error. A source the budget does not list is also an error, so a contract is never checked against another contract's ceilings.
 
-A bare `{ "<circuit>": { "maxK": N } }` (or `{ "<circuit>": N }`) map is also accepted. Result shape: `budgetGate: { ok, budget, toolchain, declared, violations, notes }`. Unlike a binary pass/fail, it also tells the agent what could be checked: circuits declared in the budget but absent from the contract (stale entries), contract circuits not declared in the budget (not enforced), and `k` values that could not be determined (e.g. no compiler and no cached metrics). A violation makes the tool result `isError: true` and CLI exit `2`; a malformed or unreadable budget is a normal failure (`ok: false`).
+A bare `{ "<circuit>": { "maxK": N } }` (or `{ "<circuit>": N }`) map is also accepted. Result shape: `budgetGate: { ok, budget, toolchain, declared, violations, notes }`. Unlike a binary pass/fail, it also tells the agent what could be checked: circuits declared in the budget but absent from the contract (stale entries) and contract circuits not declared in the budget (not enforced). A declared circuit whose `k` could not be measured is a violation with `actualK: null`. A violation makes the tool result `isError: true` and CLI exit `2`; a malformed or unreadable budget is a normal failure (`ok: false`).
 
 **Staleness:** with `source_path`, the result gains `sourcePath` and `stale` (`true` when any artifact is older than the source or no artifact is readable). Staleness is a warning, not a gate failure — use `readiness` if you want it to block.
 
 ### `readiness`
 
-The compound "can I prove/deploy this right now?" tool. Inputs: `source_path` (compile first) or `output_dir` (inspect existing), plus `working_dir`, `source_file` (artifact mode only: source used for the staleness check), `skip_zk`, `compiler_version` (source mode only: toolchain version `+<v>`), `baseline_dir`, `budget_file`, `max_k`, `max_prover_bytes`, `fail_on_growth`, and devnet options (`check_devnet`, default `true`; `node_url`, `indexer_url`, `proof_server_url`, `devnet_timeout_ms`).
+The compound "can I prove/deploy this right now?" tool. Inputs: `source_path` (compile first) or `output_dir` (inspect existing), plus `working_dir`, `source_file` (artifact mode only: source used for the staleness check), `skip_zk`, `compiler_version` and `compile_timeout_ms` (source mode only), `baseline_dir`, `budget_file`, `max_k`, `max_prover_bytes`, `fail_on_growth`, and devnet options (`check_devnet`, default `true`; `node_url`, `indexer_url`, `proof_server_url`, `devnet_timeout_ms`).
 
 Checks, in order:
 
@@ -216,9 +217,9 @@ Checks, in order:
 | --- | --- | --- |
 | `compile` | yes | Compilation fails (only when `source_path` was given). Diagnostics are included in the check details. |
 | `artifacts` | yes | No `compiler/contract-manifest.json`, or any file is mismatched/missing/an LFS pointer. Unlisted files remain warnings. |
-| `freshness` | yes | Artifact mode only, when `source_file` is supplied and artifacts are older than the source. Omitted in source mode (a fresh compile is always current). |
-| `costGate` | yes | Any threshold in `max_k`, `max_prover_bytes`, `fail_on_growth` is violated or a baseline is missing. |
-| `budget` | yes | Any `budget_file` `maxK` ceiling is exceeded. |
+| `freshness` | yes | Artifact mode only, when `source_file` is supplied and artifacts are older than the source, or the source cannot be read. Omitted in source mode (a fresh compile is always current). |
+| `costGate` | yes | Any threshold in `max_k`, `max_prover_bytes`, `fail_on_growth` is violated or cannot be checked, or a baseline is missing. |
+| `budget` | yes | Any `budget_file` `maxK` ceiling is exceeded or cannot be checked. |
 | `devnet` | yes | Any probed endpoint is unreachable or unhealthy (skipped with `check_devnet: false`). |
 
 The result is `{ ok, verdict: "READY" | "NOT_READY", summary, checks[], blockers[], warnings[] }` plus the underlying `stats`, `baseline`, `gate`, `budgetGate`, `devnet` and `compile` objects when available. Any blocking failure sets `isError: true`; the CLI exits `2` when a cost/budget gate failed and `1` otherwise.
@@ -281,7 +282,7 @@ Live check against Preview (node + indexer, no proof server running) returned `C
 
 No required inputs. Returns platform, Node version, the resolved compiler (or `available: false`), which locations were checked, Windows-specific notes (`compact.exe` collision, WSL probe result), relevant environment variables, and an install hint when nothing is found.
 
-Optional `self_test` boolean: with `self_test: true` (CLI: `doctor --self-test`), it compiles a tiny generated contract (`pragma language_version 0.29`, one `storeMessage` circuit) with `--skip-zk` and verifies its artifacts, then returns `selfTest: { ok, compiler, probe, report, ... }`. The report is plain text designed for pasting into bug reports and CI logs and always ends with `result: PASS` or `result: FAIL`. On a machine with no compiler it fails cleanly with the Windows/WSL hint rather than throwing. CLI exit code: `0` when compiler + probe pass, `1` otherwise.
+Optional `self_test` boolean: with `self_test: true` (CLI: `doctor --self-test`), it compiles a tiny generated contract (`pragma language_version >= 0.20`, one `storeMessage` circuit) with `--skip-zk` and verifies its artifacts, then returns `selfTest: { ok, compiler, probe, report, ... }`. The report is plain text designed for pasting into bug reports and CI logs and always ends with `result: PASS` or `result: FAIL`. On a machine with no compiler it fails cleanly with the Windows/WSL hint rather than throwing. CLI exit code: `0` when compiler + probe pass, `1` otherwise.
 
 ## How the compiler is found
 
@@ -311,7 +312,7 @@ The Midnight Compact compiler is currently shipped for Linux and macOS only. On 
 
 Two working setups on Windows:
 
-1. **WSL2 (automatic).** Install a WSL2 distro, then install the Compact toolchain inside it (`https://docs.midnight.network/getting-started/installation`). Compact Lab translates Windows paths with `wslpath` (with a `/mnt/<drive>` fallback) and invokes `wsl.exe -- bash -lc "compact compile …"`. If WSL is missing or has no distro, Compact Lab reports that clearly rather than claiming a compiler exists. Note that WSL's inbox `wsl.exe` sometimes prints its full help text and exits 1 for `-l -q`; that output is never mistaken for a distro list.
+1. **WSL2 (automatic).** Install a WSL2 distro, then install the Compact toolchain inside it (`https://docs.midnight.network/getting-started/installation`). Compact Lab translates Windows paths with `wslpath` (with a `/mnt/<drive>` fallback) and invokes `wsl.exe --exec bash -lc "compact compile …"`. If WSL is missing or has no distro, Compact Lab reports that clearly rather than claiming a compiler exists. Note that WSL's inbox `wsl.exe` sometimes prints its full help text and exits 1 for `-l -q`; that output is never mistaken for a distro list.
 2. **Remote/container wrapper.** Put any executable wrapper on `COMPACT_LAB_COMPILER` that accepts `compile <source> <output>` (e.g. a script that forwards to a Linux container or machine). `.cmd` shims are supported and run through `cmd.exe` with full argument quoting, including paths with spaces and `&`.
 
 ## Example output
@@ -373,7 +374,7 @@ src/
     run.ts              cross-platform process spawning (.mjs/.cmd shims), timeouts, output capture
     compiler.ts         compiler discovery (PATH / env override / WSL), version, compile command planning
     diagnostics.ts      compiler stdout/stderr parser (circuits + structured diagnostics)
-    cache.ts            per-output k/rows cache under the OS temp directory
+    cache.ts            per-user k/rows cache under the OS temp directory
     stats.ts            artifact inspection, manifest integrity, staleness, baseline delta computation
     gate.ts             pure cost-gate evaluation (max k, max prover bytes, growth)
     budget.ts           nite-zk zk-budget.json parsing and per-circuit maxK enforcement
@@ -405,8 +406,8 @@ CI.md  STRATEGY.md  SUPPORT.md
 Design notes:
 
 - **No shell interpolation for native compilers.** Executables are spawned directly as argv arrays; WSL commands are POSIX single-quoted. `.cmd`/`.bat` shims are normalized through `cmd.exe /d /s /c`.
-- **Bounded.** Compilation has a timeout (kills the child, then reports `timeout`) and output capture is capped at 4 MB per stream. `structuredContent.rawOutput` is capped at 20,000 characters with a `rawOutputTruncated` flag.
-- **Side-effect free inspection.** `circuit_stats` only reads; its cache lives in the OS temp dir, not in the compiled output.
+- **Bounded.** Compilation has a timeout (stops the compiler and everything it started, then reports `timeout`; cancelling the MCP request does the same) and output capture is capped at 4 MB per stream. `structuredContent.rawOutput` is capped at 20,000 characters with a `rawOutputTruncated` flag.
+- **Side-effect free inspection.** `circuit_stats` only reads; its cache and the copy that `zkir` measures live in the OS temp dir, not in the compiled output.
 
 ## Testing and current verification status
 
@@ -414,28 +415,27 @@ Design notes:
 npm test   # builds, then runs node --test test/*.test.mjs
 ```
 
-**CI is green** (run [`50019105455`](https://github.com/Ennyw/compact-lab-mcp/actions/runs/50019105455), December 2026) across all jobs:
+Every pull request runs the tests plus real compiles with Compact 0.37.0 and 0.38.0 on Linux, and with 0.38.0 on macOS and on Windows through WSL2 ([CI runs](https://github.com/Ennyw/compact-lab-mcp/actions/workflows/ci.yml)). The numbers below come from the first full run (run [`50019105455`](https://github.com/Ennyw/compact-lab-mcp/actions/runs/50019105455), December 2026):
 
-- **Tests on Ubuntu, Windows and macOS (Node 22):** all 67 tests pass on each OS (the packaging and resource/prompt surface tests run everywhere). The first run caught a real macOS bug (temp dirs reported as `/var/…` while the CLI realpaths to `/private/var/…`), now fixed in the test helper. The test job also builds the npm tarball, installs it and runs the installed `compact-lab-mcp` binary.
+- **Tests on Ubuntu, Windows and macOS (Node 22):** all 67 tests passed on each OS (the packaging and resource/prompt surface tests run everywhere). The first run caught a real macOS bug (temp dirs reported as `/var/…` while the CLI realpaths to `/private/var/…`), now fixed in the test helper. The test job also builds the npm tarball, installs it and runs the installed `compact-lab-mcp` binary.
 - **Real Compact toolchain 0.37.0 on Ubuntu and macOS:** `doctor --self-test` passed on both (real compile probe, manifest verified); a real compile of `examples/hello.compact` produced `storeMessage` with **`k=6`, `rows=36`**; `stats` read the same values back from the compile cache with 8/8 manifest files ok, `stale: false` and no warnings; `zk-budget.json` gates passed with exit 0 for `maxK: 6` and failed with exit 2 for `maxK: 5` (`circuit "storeMessage": k=6 exceeds budget maxK 5`); `check --no-devnet` returned `READY`; `compare` ran cleanly and returned `equal`.
 - **Real failing compile:** `examples/broken.compact` returns exit code 1 with a structured diagnostic (`broken.compact:7:3: mismatch between actual return type Boolean and declared return type Field of circuit`, raw compiler output preserved), and `check` reports `NOT_READY` with exit 1 on both Ubuntu and macOS.
 - **Live devnet probe (Linux):** with the `midnightntwrk/proof-server:9.0.2` Docker image running, `devnet` reported 3/3 healthy endpoints — Preview node (`Midnight Preview`, 14 peers, not syncing), Preview indexer (block height 579134 at probe time) and local proof server (`status=ok, version 9.0.2`).
 
 The first real run found two genuine drift points that the test double had hidden, both now fixed: Compact 0.37 no longer prints per-circuit `k`/`rows` during `compact compile` (earlier compiler versions did), so Compact Lab now measures them with the toolchain's own `zkir` binary as described above; and the proof-server Docker image name was missing its trailing `k` (`midnightntwrk/proof-server`). A second CI pass added `compiler_version` forwarding to `readiness`/`check` so the failing-compile check could select the real toolchain.
 
-70 tests cover: diagnostics parsing (real Compact output shapes, ANSI/CRLF/UTF-16-ish normalisation, deduplication), compiler resolution (env override, raw `compactc`, WSL command planning, WSL probe quirks), Windows `.cmd` shim execution with spaces and `&` in paths, timeouts, the full `compile_contract` → `circuit_stats` flow, `zkir` measurement (report parsing, compiler without `k`/`rows` lines, truncated/failed reports, cache hit and fallback from `circuit_stats`), missing/tampered/LFS/unlisted artifact detection, manifest-less and contract-info-less fallbacks, baseline deltas, u64 `maxval` preservation in contract types, cost gates (thresholds, unknown `k`, growth/shrink, additions/removals, baseline requirement), stale-build detection, nite-zk `zk-budget.json` parsing/enforcement (including the per-contract layout, stale/undeclared/unknown-`k` notes and malformed budgets), `compare_designs` (equal/changed/failed sides and diagnostics), `readiness` (READY/NOT_READY across compile, integrity, stale, cost gates, budget and devnet), the compiler self-test probe, the CLI (help, exit codes, compile/stats/check/compare/doctor/devnet flags, usage errors), `devnet_status` against local mock HTTP stacks (healthy, refused, reachable-but-unhealthy, GraphQL errors, `/ready` fallback, timeouts, URL validation and token redaction, environment defaults, endpoint-specific hints), the MCP protocol layer (`tools/list`, `tools/call`, structured + text content, `isError` results), MCP resources and prompts (`compact-lab://guide`, budget schema, workflow prompts, argument validation), package/registry metadata agreement, and a real stdio child-process session.
+The test suite covers: diagnostics parsing (real Compact output shapes, ANSI/CRLF/UTF-16-ish normalisation, deduplication), compiler resolution (env override, raw `compactc`, WSL command planning, WSL probe quirks), Windows `.cmd` shim execution with spaces and `&` in paths, timeouts and cancellation that stop the whole process tree, the full `compile_contract` → `circuit_stats` flow, `zkir` measurement (report parsing, compiler without `k`/`rows` lines, truncated/failed reports, cache hit and fallback from `circuit_stats`), missing/tampered/LFS/unlisted artifact detection, manifest-less and contract-info-less fallbacks, baseline deltas, u64 `maxval` preservation in contract types, cost gates (thresholds, unknown `k`, missing prover keys, growth/shrink, additions/removals, baseline requirement), stale-build detection, nite-zk `zk-budget.json` parsing/enforcement (including the per-contract layout, stale/undeclared/unknown-`k` notes and malformed budgets), `compare_designs` (equal/changed/failed sides and diagnostics), `readiness` (READY/NOT_READY across compile, integrity, stale, cost gates, budget and devnet), the compiler self-test probe, the CLI (help, exit codes, compile/stats/check/compare/doctor/devnet flags, usage errors), `devnet_status` against local mock HTTP stacks (healthy, refused, reachable-but-unhealthy, GraphQL errors, `/ready` fallback, timeouts, URL validation and token redaction, environment defaults, endpoint-specific hints), the MCP protocol layer (`tools/list`, `tools/call`, structured + text content, `isError` results), MCP resources and prompts (`compact-lab://guide`, budget schema, last compile, workflow prompts, argument validation), package/registry metadata agreement, and a real stdio child-process session.
 
 **Real artifacts checked:** `circuit_stats` was also run against the real compiled `leaderboard` output from `midnightntwrk/midnight-examples` (compiler 0.37.0, language 0.29.0, runtime 0.22.0): all 12 manifest files matched their sizes and SHA-256 hashes, three circuits were reported (including the pure, proof-less `ownerCommitment` with no key files), and 21.51 MB of prover keys were summed correctly. That run caught a real bug — plain `JSON.parse` rounded u64 `maxval: 18446744073709551615` to `18446744073709552000` — which is now fixed by preserving unsafe integer tokens and covered by a regression test.
 
-**Remaining honest limitations:** development happened on a Windows machine with no WSL distribution, Docker, virtualization, or native Compact compiler, so Windows compilation through a real compiler is still unexercised (the path is covered by unit tests and the `.mjs`/`.cmd` wrapper mechanism works end-to-end). Linux and macOS are verified in CI against the real toolchain. `devnet_status` is verified live against public Preview and a real local proof server, not yet against a full `midnight-examples` compose devnet or Preprod/Mainnet with a Blockfrost key. `deploy_contract`/`call_circuit` are not implemented.
+**Remaining honest limitations:** Windows compilation is verified on one WSL2 distro (Ubuntu 24.04). `devnet_status` is verified live against public Preview and a real local proof server, not yet against a full `midnight-examples` compose devnet or Preprod/Mainnet with a Blockfrost key. `deploy_contract`/`call_circuit` are not implemented.
 
 ## Roadmap
 
 Compact Lab is the base layer; natural next tools on the same server:
 
-- **Real-toolchain verification in CI** — done: `.github/workflows/ci.yml` runs the test suite on Ubuntu, Windows and macOS plus `doctor --self-test`, `compile`, `stats`, budget gates, `check`, `compare` and a deliberately failing compile against the real Compact 0.37.0 toolchain on Ubuntu and macOS, and a live proof-server probe on Ubuntu. A WSL2 job on Windows would close the last platform gap.
+- **Real-toolchain verification in CI** — done: `.github/workflows/ci.yml` runs the test suite on Ubuntu, Windows and macOS plus `doctor --self-test`, `compile`, `stats`, budget gates, `check`, `compare` and a deliberately failing compile against the real Compact 0.37.0 toolchain on Ubuntu and macOS, and a live proof-server probe on Ubuntu. A WSL2 job compiles with the real compiler on Windows.
 - `deploy_contract` / `call_circuit` — drive a local Midnight devnet from the agent and report addresses, transaction ids and decoded errors (wallet/proof-server flow; `devnet_status` is the readiness check that comes first).
-- MCP resources exposing the last compile's artifacts and diagnostics.
 - Witness/ledger inspection and cost suggestions (e.g. why a circuit's `k`/rows jumped, with per-circuit baseline trends).
 - A hosted demo and a full `midnight-examples` compose-devnet CI job once verified against the real toolchain.
 

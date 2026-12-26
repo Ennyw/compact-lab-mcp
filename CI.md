@@ -6,11 +6,12 @@ The repository is public at `https://github.com/Ennyw/compact-lab-mcp` with `.gi
 
 | Job | Runner | What it proves |
 | --- | --- | --- |
-| `test` | `ubuntu-latest`, `windows-latest`, `macos-latest` (Node 22) | TypeScript build + all 67 tests against the `fake-compact.mjs`/`fake-zkir.mjs` test doubles on all three operating systems, plus an `npm pack` + installed-binary smoke test on Ubuntu. |
-| `real-toolchain` | `ubuntu-latest`, `macos-latest` | Installs the **real Compact toolchain 0.37.0** via `midnightntwrk/setup-compact-action` (commit-pinned to the revision used by `midnight-examples`), then runs `doctor --self-test`, a real compile of `examples/hello.compact` with `--compiler-version 0.37.0`, `stats` (manifest integrity, staleness, cache-backed `k`/`rows`), nite-zk budget gates (pass **and** fail-with-exit-2), `check` (readiness), `compare`, and a deliberately failing compile of `examples/broken.compact` asserting structured diagnostics and `NOT_READY` with exit code 1. JSON outputs are uploaded as `real-toolchain-artifacts-<os>`. |
+| `test` | `ubuntu-latest`, `windows-latest`, `macos-latest` (Node 22), plus Node 20 and 24 on Ubuntu | TypeScript build + the full test suite against the `fake-compact.mjs`/`fake-zkir.mjs` test doubles on all three operating systems, plus an `npm pack` + installed-binary smoke test on Ubuntu. |
+| `real-toolchain` | `ubuntu-latest` (0.37.0 and 0.38.0), `macos-latest` (0.38.0) | Installs the **real Compact toolchain** via `midnightntwrk/setup-compact-action` (commit-pinned to the revision used by `midnight-examples`), then runs `doctor --self-test`, a real compile of `examples/hello.compact` with `--compiler-version`, `stats` (manifest integrity, staleness, cache-backed `k`/`rows`), nite-zk budget gates (pass **and** fail-with-exit-2), `check` (readiness), `compare`, and a deliberately failing compile of `examples/broken.compact` asserting structured diagnostics and `NOT_READY` with exit code 1. JSON outputs are uploaded as `real-toolchain-artifacts-<os>-<version>`. |
+| `windows-wsl` | `windows-latest` | Installs Compact 0.38.0 inside a WSL2 Ubuntu 24.04 distro, then runs `doctor --self-test`, a compile into a path with a space, `stats` with a gate, and a failing compile from Node on Windows. |
 | `live-devnet` | `ubuntu-latest` | Pulls `midnightntwrk/proof-server:9.0.2` (pinned in Midnight docs as of December 2026), waits for its `/health`, and runs `devnet` against the public Preview node + indexer plus the local proof server, asserting 3/3 healthy endpoints. |
 
-Pins are based on the current Midnight docs and `midnight-examples` toolchain table (December 2026): Compact CLI 0.5.3, compiler 0.37.0, language 0.29, runtime 0.22, proof server 9.0.2, Node 22.
+The original pins were based on the current Midnight docs and `midnight-examples` toolchain table (December 2026): Compact CLI 0.5.3, compiler 0.37.0, language 0.29, runtime 0.22, proof server 9.0.2, Node 22.
 
 ## Verification results
 
@@ -62,7 +63,8 @@ gh run download <run-id> --repo Ennyw/compact-lab-mcp -n real-toolchain-artifact
 - [x] Explicit approval before any upstream outreach.
 - [x] Awesome Midnight listing PR: [midnight-awesome-dapps#211](https://github.com/midnightntwrk/midnight-awesome-dapps/pull/211) (CLA signed).
 - [x] Upstream proposal on `midnightntwrk/midnight-expert`: [#320](https://github.com/midnightntwrk/midnight-expert/issues/320).
-- [ ] Optional hardening: WSL2 compile job on Windows, a full `midnight-examples` compose devnet probe.
+- [x] WSL2 compile job on Windows.
+- [ ] Optional hardening: a full `midnight-examples` compose devnet probe.
 
 ## Drift points to watch if CI breaks after a toolchain bump
 
@@ -77,12 +79,12 @@ gh run download <run-id> --repo Ennyw/compact-lab-mcp -n real-toolchain-artifact
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/midnightntwrk/compact/releases/latest/download/compact-installer.sh | sh
 # restart shell or: export PATH="$HOME/.local/bin:$PATH"
-compact update 0.37.0
+compact update 0.38.0
 compact compile --version
 
 npm ci && npm run build
 node dist/index.js doctor --self-test
-node dist/index.js compile examples/hello.compact --output-dir build/hello --compiler-version 0.37.0
+node dist/index.js compile examples/hello.compact --output-dir build/hello --compiler-version 0.38.0
 node dist/index.js stats build/hello --source examples/hello.compact
 node dist/index.js check build/hello --source examples/hello.compact --no-devnet
 node dist/index.js compare examples/hello.compact examples/hello.compact --skip-zk

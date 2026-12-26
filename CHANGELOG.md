@@ -6,6 +6,29 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Compact 0.38 (language 0.30) support, checked in CI next to 0.37.
+- `compact-lab://last-compile` and `compact-lab://last-compile/diagnostics`
+  resources: read the last compile's circuits, artifact stats and diagnostics
+  again without recompiling (#4).
+- `readiness` takes `compile_timeout_ms` (CLI: `check --compile-timeout-ms`).
+- A failed compile caused by a language version mismatch says how to fix it.
+- CI compiles through WSL2 on Windows with the real compiler (#2).
+
+### Changed
+
+- **Gates fail when they cannot be checked.** `max_k` and `zk-budget.json`
+  ceilings used to pass with a note when `k` was unknown, `max_prover_bytes`
+  passed when `--skip-zk` left no prover keys, and `fail_on_growth` passed when
+  neither could be compared. Each is now a violation (CLI exit 2). Pure circuits,
+  which produce no proof, are exempt. A budget violation caused by an unknown `k`
+  has `actualK: null`.
+- `readiness` is `NOT_READY` when `source_file` cannot be read, and warns when
+  circuits have no prover keys.
+- The release workflow checks that the pushed tag matches the `package.json`
+  version, and skips `npm publish` when that version is already on npm.
+
 ### Fixed
 
 - `zk-budget.json` files written by `nite-zk save` 0.2.0 and later, which list
@@ -15,11 +38,29 @@ All notable changes to Compact Lab MCP are documented here. The format follows
   source the budget does not list, or a budget covering several contracts with
   no source given, is an error.
 - The `compact-lab://zk-budget.schema.json` resource accepts the same files.
+- `doctor --self-test` and `examples/hello.compact` failed on a working Compact
+  0.38 install because they required language 0.29 exactly.
+- A compile that timed out, was cancelled or was interrupted left `compactc` and
+  `zkir` running. The whole process tree is now stopped, and cancelling an MCP
+  request stops its compile.
+- Measuring `k`/`rows` wrote `.bzkir` files into the inspected build, which were
+  then reported as "possibly stale". It now works on a temporary copy.
+- After a change to a circuit's body, `circuit_stats` could report the previous
+  build's `k`/`rows` for compilers that write no manifest (0.30 and earlier).
+- `fail_on_growth` missed growth that was only in `.bzkir` files.
+- Proof-server URLs with a query string were probed at the wrong address, and
+  endpoint URLs with a username and password could not be probed at all.
+- Under WSL, commands ran through the distro's default shell first, which could
+  change Windows paths and shell variables.
 
-### Changed
+### Security
 
-- The release workflow checks that the pushed tag matches the `package.json`
-  version, and skips `npm publish` when that version is already on npm.
+- A password in a `devnet_status` endpoint URL was printed in the error message.
+- On Windows with a `.cmd`/`.bat` compiler wrapper, a crafted `compiler_version`
+  or `output_dir` could run another command. Versions are now validated, and
+  arguments containing quotes or line breaks are refused.
+- The compile cache is kept in a per-user directory, so another user on the same
+  machine can no longer supply its contents.
 
 ## [1.0.0] — 2026-12-17
 

@@ -1,7 +1,7 @@
 // Intentionally invalid Compact contract. CI compiles it with the real compiler
 // to prove that failures surface as structured diagnostics (exit code 1), not
 // as crashes or protocol errors. Do not use in examples or tests expecting ok.
-pragma language_version 0.29;
+pragma language_version >= 0.20;
 
 export circuit wrongReturnType(): Field {
   return true;

@@ -57,6 +57,8 @@ for (const file of files) {
     process.stderr.write(`fake-zkir: missing fake metrics in ${file}\n`);
     process.exit(1);
   }
+  // The real binary leaves a .bzkir beside each .zkir it reads.
+  fs.writeFileSync(path.join(dir, `${name}.bzkir`), "fake bzkir");
   lines.push(`  circuit "${name}" (k=${k}, rows=${rows})`);
 }
 // Real zkir writes its report to stderr.

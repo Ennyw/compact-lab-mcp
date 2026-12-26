@@ -6,6 +6,8 @@
 
 export const GUIDE_URI = "compact-lab://guide";
 export const BUDGET_SCHEMA_URI = "compact-lab://zk-budget.schema.json";
+export const LAST_COMPILE_URI = "compact-lab://last-compile";
+export const LAST_COMPILE_DIAGNOSTICS_URI = "compact-lab://last-compile/diagnostics";
 
 export const GUIDE_TEXT = `# Compact Lab guide
 
@@ -45,7 +47,12 @@ structured numbers, and answers whether a contract is ready to prove or deploy.
 
 Paths may be absolute or relative to \`working_dir\`. A violated cost/budget gate
 still returns the full stats with \`gate.ok: false\` / \`budgetGate.ok: false\`
-and sets the MCP result \`isError: true\`.
+and sets the MCP result \`isError: true\`. A gate also fails when it cannot be
+checked, for example when k could not be measured or \`skip_zk\` left no prover keys.
+
+Read \`compact-lab://last-compile\` to see the last compile's circuits and stats
+again without recompiling, or \`compact-lab://last-compile/diagnostics\` for just
+its errors and warnings.
 
 ## CLI
 

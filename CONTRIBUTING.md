@@ -23,9 +23,9 @@ quotes from `PATH` if needed).
 Real compiler checks (Linux/macOS or WSL):
 
 ```bash
-compact update 0.37.0
+compact update 0.38.0
 node dist/index.js doctor --self-test
-node dist/index.js compile examples/hello.compact --output-dir build/hello --compiler-version 0.37.0
+node dist/index.js compile examples/hello.compact --output-dir build/hello --compiler-version 0.38.0
 node dist/index.js stats build/hello --source examples/hello.compact
 node dist/index.js stats build/hello --source examples/hello.compact --budget examples/zk-budget.example.json
 node dist/index.js check build/hello --source examples/hello.compact --no-devnet
@@ -39,7 +39,7 @@ node dist/index.js compile examples/broken.compact --output-dir build/broken # e
   codes stay `0` success, `1` failure, `2` cost/budget gate violation or usage
   error.
 - **Never fake a measurement.** If `k`/`rows` cannot be measured, leave them
-  absent and let gates/budgets note that they are unknown.
+  absent. A gate or budget that needs them must fail, not pass with a note.
 - **No shell interpolation for native commands.** Use argv arrays; quote WSL
   scripts safely.
 - **Bounded I/O.** Keep timeouts and output caps on child processes and network
@@ -72,7 +72,7 @@ The MCP Registry limits `server.json` `description` to 100 characters.
 ## Pull requests
 
 - Keep changes focused and include tests.
-- Run `npm test` locally; CI also runs the real Compact 0.37.0 toolchain on Linux
+- Run `npm test` locally; CI also runs the real Compact 0.38.0 toolchain on Linux
   and macOS, a live proof-server/Preview probe, and an npm pack smoke test.
 - Do not commit secrets, local absolute paths, `node_modules/`, `dist/` or
   compiled contract output.

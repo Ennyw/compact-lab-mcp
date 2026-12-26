@@ -42,6 +42,7 @@ export interface MeasureCircuitsOptions {
   compiler?: ZkirCompilerHint;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface ZkirMeasurementResult {
@@ -125,11 +126,15 @@ export function readCompiledToolchainVersion(outputDir: string): string | undefi
   return undefined;
 }
 
+const TOOLCHAIN_VERSION = /^\+?[0-9A-Za-z][0-9A-Za-z._+-]*$/;
+
+export function isValidToolchainVersion(raw: string): boolean {
+  return TOOLCHAIN_VERSION.test(raw.trim());
+}
+
 function normalizeVersion(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
-  const version = raw.trim().replace(/^\+/, "");
-  if (!version || !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) return undefined;
-  return version;
+  return isValidToolchainVersion(raw) ? raw.trim().replace(/^\+/, "") : undefined;
 }
 
 function samePath(a: string, b: string): boolean {
@@ -305,6 +310,7 @@ async function measureInWsl(
   zkirDirWsl: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
+  signal: AbortSignal | undefined,
 ): Promise<RunResult> {
   const names = candidates.map(shellQuote).join(" ");
   const script = [
@@ -342,8 +348,8 @@ async function measureInWsl(
   ].join("\n");
   return await runCommand(
     compiler.command,
-    [...wslBaseArgs(compiler), "--", "bash", "-lc", script],
-    { env, timeoutMs, maxOutputBytes: 2 * 1024 * 1024 },
+    [...wslBaseArgs(compiler), "--exec", "bash", "-lc", script],
+    { env, timeoutMs, maxOutputBytes: 2 * 1024 * 1024, ...(signal ? { signal } : {}) },
   );
 }
 
@@ -382,40 +388,70 @@ export async function measureCircuitsWithZkir(
 
   let run: RunResult;
   let binaryLabel: string;
-  if (options.compiler?.kind === "wsl") {
-    const compiler: ResolvedCompiler = {
-      kind: "wsl",
-      command: options.compiler.command ?? "wsl.exe",
-      label: "compact",
-      viaEnv: false,
-      ...(options.compiler.wslDistro ? { wslDistro: options.compiler.wslDistro } : {}),
+  // zkir writes a .bzkir next to every .zkir it reads. Measure a copy so that
+  // inspecting a build never changes it.
+  let workDir: string;
+  try {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "compact-lab-zkir-"));
+  } catch (error) {
+    return {
+      ok: false,
+      circuits: [],
+      hadZkirFiles: true,
+      error: `could not create a temporary directory for zkir: ${error instanceof Error ? error.message : String(error)}`,
     };
-    const zkirDirWsl = await toWslPath(compiler, zkirDir);
-    binaryLabel = `zkir in WSL (${candidates[0]})`;
-    run = await measureInWsl(compiler, version, candidates, zkirDirWsl, env, timeoutMs);
-  } else {
-    const located = locateNativeBinary(version, candidates, options.compiler?.command, env);
-    if (!located.binary) {
-      return {
-        ok: false,
-        circuits: [],
-        hadZkirFiles: true,
-        error:
-          located.note ??
-          `zkir binary (${candidates.join(", ")}) not found for Compact toolchain ${version}; searched ` +
-            (located.searched.length > 0 ? located.searched.join(", ") : "(no directories)"),
+  }
+  try {
+    for (const file of files) fs.copyFileSync(path.join(zkirDir, file), path.join(workDir, file));
+    if (options.compiler?.kind === "wsl") {
+      const compiler: ResolvedCompiler = {
+        kind: "wsl",
+        command: options.compiler.command ?? "wsl.exe",
+        label: "compact",
+        viaEnv: false,
+        ...(options.compiler.wslDistro ? { wslDistro: options.compiler.wslDistro } : {}),
       };
+      const zkirDirWsl = await toWslPath(compiler, workDir);
+      binaryLabel = `zkir in WSL (${candidates[0]})`;
+      run = await measureInWsl(compiler, version, candidates, zkirDirWsl, env, timeoutMs, options.signal);
+    } else {
+      const located = locateNativeBinary(version, candidates, options.compiler?.command, env);
+      if (!located.binary) {
+        return {
+          ok: false,
+          circuits: [],
+          hadZkirFiles: true,
+          error:
+            located.note ??
+            `zkir binary (${candidates.join(", ")}) not found for Compact toolchain ${version}; searched ` +
+              (located.searched.length > 0 ? located.searched.join(", ") : "(no directories)"),
+        };
+      }
+      binaryLabel = located.binary;
+      run = await runCommand(located.binary, ["mock-compile-many", workDir], {
+        env,
+        timeoutMs,
+        maxOutputBytes: 2 * 1024 * 1024,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
     }
-    binaryLabel = located.binary;
-    run = await runCommand(located.binary, ["mock-compile-many", zkirDir], {
-      env,
-      timeoutMs,
-      maxOutputBytes: 2 * 1024 * 1024,
-    });
+  } catch (error) {
+    return {
+      ok: false,
+      circuits: [],
+      hadZkirFiles: true,
+      error: `could not prepare the .zkir files for measuring: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    try {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    } catch {
+      // A leftover temp directory must not fail the measurement.
+    }
   }
 
   const output = cleanOutput(`${run.stderr}\n${run.stdout}`);
-  if (run.error) {
+  if (run.error && !run.timedOut) {
     return {
       ok: false,
       circuits: [],

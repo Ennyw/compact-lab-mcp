@@ -91,7 +91,7 @@ test("WSL compile plan translates Windows paths and quotes shell arguments", asy
     version: "0.37.0",
   });
   assert.equal(plan.kind, "wsl");
-  assert.deepEqual(plan.args.slice(0, 4), ["-d", "Ubuntu", "--", "bash"]);
+  assert.deepEqual(plan.args.slice(0, 4), ["-d", "Ubuntu", "--exec", "bash"]);
   assert.equal(plan.args[4], "-lc");
   const script = plan.args[5];
   assert.ok(script.startsWith("compact "));
@@ -105,7 +105,7 @@ test("WSL compile plan translates Windows paths and quotes shell arguments", asy
     { ...compiler, wslDistro: undefined },
     { sourcePath: "C:\\a.compact", outputDir: "C:\\out", skipZk: false },
   );
-  assert.deepEqual(defaultDistroPlan.args.slice(0, 3), ["--", "bash", "-lc"]);
+  assert.deepEqual(defaultDistroPlan.args.slice(0, 3), ["--exec", "bash", "-lc"]);
 });
 
 test("shellQuote safely single-quotes POSIX shell arguments", () => {

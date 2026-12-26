@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CircuitCompileInfo, Diagnostic } from "../lib/diagnostics.js";
 import { formatBytes, formatDiagnosticLine, formatSignedBytes } from "../lib/format.js";
 import { computeStatsDelta, type StatsDeltaResult } from "../lib/stats.js";
-import { compileContract, type CompileStructuredResult } from "./compile.js";
+import { compileContract, type CompileContractOptions, type CompileStructuredResult } from "./compile.js";
 
 export const compareDesignsInputSchema = {
   source_a: z.string().min(1).describe("Path to the baseline .compact design (A)."),
@@ -218,7 +218,10 @@ export function formatCompareDesignsText(result: CompareDesignsResult): string {
   return lines.join("\n");
 }
 
-export async function compareDesigns(input: CompareDesignsInput): Promise<{
+export async function compareDesigns(
+  input: CompareDesignsInput,
+  options: CompileContractOptions = {},
+): Promise<{
   result: CompareDesignsResult;
   isError: boolean;
   text: string;
@@ -241,12 +244,12 @@ export async function compareDesigns(input: CompareDesignsInput): Promise<{
       source_path: input.source_a,
       output_dir: outputA,
       ...common,
-    });
+    }, options);
     const bRes = await compileContract({
       source_path: input.source_b,
       output_dir: outputB,
       ...common,
-    });
+    }, options);
     const a = sideFromCompile(aRes);
     const b = sideFromCompile(bRes);
 

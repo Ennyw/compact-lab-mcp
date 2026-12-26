@@ -23,10 +23,12 @@ Compact Lab runs local developer tooling. Useful context for reviewers:
   `COMPACT_LAB_COMPILER` and `COMPACT_LAB_ZKIR` overrides execute the file you
   point them at; only set them to executables you trust.
 - `.cmd`/`.bat` compiler wrappers are executed through `cmd.exe /d /s /c` with
-  quoted arguments on Windows, as required by the platform.
-- The compile cache lives in the operating system temp directory and is keyed by
-  the absolute output path plus a fingerprint of `contract-info.json` and
-  `contract-manifest.json`.
+  quoted arguments on Windows, as required by the platform. Arguments that contain
+  quotes or line breaks are refused.
+- The compile cache lives in a per-user directory under the operating system temp
+  directory (ignored if another user owns it or can write to it) and is keyed by
+  the absolute output path plus a fingerprint of `contract-info.json`,
+  `contract-manifest.json` and the `.zkir` files.
 - Output capture is bounded (4 MB per compiler stream, 2 MB per zkir stream) with
   timeouts on compiler and network operations.
 

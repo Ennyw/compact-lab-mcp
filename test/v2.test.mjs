@@ -193,7 +193,7 @@ test("circuit_stats and readiness enforce a nite-zk per-contract budget", async 
   }
 });
 
-test("budget evaluation enforces per-circuit maxK and notes unknown k, stale and undeclared circuits", async () => {
+test("budget evaluation enforces per-circuit maxK, fails on unknown k, and notes stale and undeclared circuits", async () => {
   const dir = makeTempDir();
   try {
     await withEnv({ COMPACT_LAB_COMPILER: fakeCompilerPath }, async () => {
@@ -241,8 +241,9 @@ test("budget evaluation enforces per-circuit maxK and notes unknown k, stale and
         copied,
         parseBudget(JSON.stringify({ circuits: { increment: { maxK: 11 } } })),
       );
-      assert.equal(unknown.ok, true);
-      assert.ok(unknown.notes.some((note) => note.includes("k is unknown") && note.includes("increment")));
+      assert.equal(unknown.ok, false);
+      assert.equal(unknown.violations[0].actualK, null);
+      assert.match(unknown.violations[0].message, /"increment": k is unknown/);
     });
   } finally {
     removeDir(dir);

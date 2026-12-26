@@ -363,6 +363,11 @@ export async function resolveCompiler(
   };
 }
 
+/**
+ * Arguments that select the distro. Follow them with `--exec`, not `--`: `--`
+ * hands the command line to the distro's default shell, which strips the
+ * backslashes from Windows paths and expands `$variables` a second time.
+ */
 export function wslBaseArgs(compiler: ResolvedCompiler): string[] {
   return compiler.wslDistro ? ["-d", compiler.wslDistro] : [];
 }
@@ -382,7 +387,7 @@ function manualWindowsToWslPath(winPath: string): string {
 export async function toWslPath(compiler: ResolvedCompiler, winPath: string): Promise<string> {
   const result = await runCommand(
     compiler.command,
-    [...wslBaseArgs(compiler), "--", "wslpath", "-a", "-u", winPath],
+    [...wslBaseArgs(compiler), "--exec", "wslpath", "-a", "-u", winPath],
     { timeoutMs: 10_000, maxOutputBytes: 16 * 1024 },
   );
   const translated = cleanOutput(result.stdout).trim();
@@ -405,7 +410,7 @@ export async function getCompilerVersion(
     compiler.kind === "wsl"
       ? await runCommand(
           compiler.command,
-          [...wslBaseArgs(compiler), "--", "bash", "-lc", "compact --version"],
+          [...wslBaseArgs(compiler), "--exec", "bash", "-lc", "compact --version"],
           { env, timeoutMs: 15_000, maxOutputBytes: 64 * 1024 },
         )
       : await runCommand(compiler.command, ["--version"], {
@@ -462,7 +467,7 @@ export async function buildCompilePlan(
     const script = `compact ${cliArgs.map(shellQuote).join(" ")}`;
     return {
       command: compiler.command,
-      args: [...wslBaseArgs(compiler), "--", "bash", "-lc", script],
+      args: [...wslBaseArgs(compiler), "--exec", "bash", "-lc", script],
       kind: compiler.kind,
       display: `wsl ${compiler.wslDistro ? `-d ${compiler.wslDistro} ` : ""}compact compile${flags.length ? " --skip-zk" : ""}`,
       warnings,

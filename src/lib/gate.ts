@@ -11,7 +11,7 @@ export interface CostGateOptions {
 }
 
 export interface GateViolation {
-  code: "missing-baseline" | "max-k" | "max-prover-bytes" | "growth";
+  code: "missing-baseline" | "max-k" | "unknown-k" | "max-prover-bytes" | "missing-prover-keys" | "growth" | "growth-unverified";
   circuit?: string;
   message: string;
 }
@@ -82,9 +82,23 @@ function growthViolations(delta: CircuitDelta): GateViolation[] {
   return violations;
 }
 
+/** Circuits that need a proof but have no real prover key to measure. */
+function circuitsWithoutProverKey(stats: CircuitStatsResult): string[] {
+  return stats.circuits
+    .filter(
+      (circuit) =>
+        circuit.proof !== false &&
+        (circuit.bytes.proverBytes === 0 || circuit.artifacts?.prover?.status === "lfs-pointer"),
+    )
+    .map((circuit) => circuit.name);
+}
+
 /**
  * Evaluate CI-style cost thresholds against computed circuit stats and an
  * optional baseline delta. Pure: no I/O, deterministic output.
+ *
+ * A threshold that cannot be checked is a violation, never a pass: a gate that
+ * stays green because nothing was measured hides the regressions it is there for.
  */
 export function evaluateCostGate(
   stats: CircuitStatsResult,
@@ -101,7 +115,8 @@ export function evaluateCostGate(
     const unknown: string[] = [];
     for (const circuit of stats.circuits) {
       if (circuit.k === undefined) {
-        unknown.push(circuit.name);
+        // Pure circuits produce no proof, so they have no k to check.
+        if (circuit.proof !== false) unknown.push(circuit.name);
         continue;
       }
       if (circuit.k > maxK) {
@@ -113,11 +128,23 @@ export function evaluateCostGate(
       }
     }
     if (unknown.length > 0) {
-      notes.push(
-        `k is unknown for ${unknown.length} circuit(s) (${unknown.join(", ")}); ` +
-          "compile them through Compact Lab to record k/rows, otherwise max-k cannot check them.",
-      );
+      violations.push({
+        code: "unknown-k",
+        message:
+          `k is unknown for ${unknown.length} circuit(s) (${unknown.join(", ")}), so max-k cannot check them; ` +
+          "install the matching Compact toolchain or set COMPACT_LAB_ZKIR so k can be measured",
+      });
     }
+  }
+
+  const withoutKeys = maxProverBytes !== null ? circuitsWithoutProverKey(stats) : [];
+  if (withoutKeys.length > 0) {
+    violations.push({
+      code: "missing-prover-keys",
+      message:
+        `no prover key for ${withoutKeys.length} circuit(s) (${withoutKeys.join(", ")}), so max-prover-bytes ` +
+        "cannot check them; compile without --skip-zk (or fetch the Git LFS files)",
+    });
   }
 
   if (maxProverBytes !== null && stats.totals.proverBytes > maxProverBytes) {
@@ -138,7 +165,20 @@ export function evaluateCostGate(
     } else {
       for (const circuit of baseline.circuits) {
         if (circuit.status === "changed") violations.push(...growthViolations(circuit));
-        else if (circuit.status === "added") notes.push(`circuit "${circuit.name}" was added (not counted as growth)`);
+        if (
+          (circuit.status === "changed" || circuit.status === "unchanged") &&
+          stats.circuits.find((item) => item.name === circuit.name)?.proof !== false &&
+          circuit.k.delta === null &&
+          !(circuit.proverBytes.before && circuit.proverBytes.after)
+        ) {
+          violations.push({
+            code: "growth-unverified",
+            circuit: circuit.name,
+            message:
+              `circuit "${circuit.name}": growth cannot be checked because neither k nor prover keys are known for both builds`,
+          });
+        }
+        if (circuit.status === "added") notes.push(`circuit "${circuit.name}" was added (not counted as growth)`);
         else if (circuit.status === "removed") notes.push(`circuit "${circuit.name}" was removed`);
       }
     }

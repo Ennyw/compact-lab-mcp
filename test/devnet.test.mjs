@@ -397,3 +397,53 @@ test("devnet status reads endpoint defaults from MIDNIGHT_* env vars and never l
     await server.close();
   }
 });
+
+test("credentials in endpoint URLs are sent as basic auth and never printed", async () => {
+  const seen = new Set();
+  const stack = goodStack();
+  const server = await startServer((req, res) => {
+    seen.add(req.headers.authorization);
+    return stack(req, res);
+  });
+  const withLogin = (url) => url.replace("http://", "http://bob:hunter2@");
+  try {
+    const up = await getDevnetStatus({
+      node_url: withLogin(server.url),
+      indexer_url: withLogin(`${server.url}/api/v4/graphql`),
+      proof_server_url: withLogin(server.url),
+    });
+    assert.equal(up.result.ok, true, up.text);
+    assert.deepEqual([...seen], [`Basic ${Buffer.from("bob:hunter2").toString("base64")}`]);
+    assert.doesNotMatch(up.text + JSON.stringify(up.result), /hunter2/);
+  } finally {
+    await server.close();
+  }
+  const down = await getDevnetStatus({ node_url: withLogin(server.url), indexer_url: withLogin(server.url), proof_server_url: withLogin(server.url), timeout_ms: 1000 });
+  assert.equal(down.result.ok, false);
+  assert.doesNotMatch(down.text + JSON.stringify(down.result), /hunter2/);
+  assert.equal(redactText("bad URL http://bob:hunter2@host/x"), "bad URL http://bob:***@host/x");
+  assert.equal(redactUrl("https://sometoken@host/rpc"), "https://***@host/rpc");
+});
+
+test("proof-server URLs keep their query string on every route, and echoed tokens are masked", async () => {
+  const paths = [];
+  const server = await startServer((req, res) => {
+    paths.push(req.url);
+    if (req.url.startsWith("/proof/health")) return sendJson(res, 200, { status: "ok" });
+    if (req.url.startsWith("/proof/version")) return res.end("9.0.2");
+    res.writeHead(403);
+    res.end(`denied: ${req.url}`);
+  });
+  try {
+    const { result, text } = await getDevnetStatus({
+      node_url: `${server.url}/?token=s3cret`,
+      indexer_url: `${server.url}/?token=s3cret`,
+      proof_server_url: `${server.url}/proof/?token=s3cret`,
+    });
+    assert.equal(result.endpoints.find((entry) => entry.name === "proof-server").healthy, true);
+    assert.ok(paths.includes("/proof/health?token=s3cret"));
+    assert.doesNotMatch(text + JSON.stringify(result), /s3cret/);
+  } finally {
+    await server.close();
+  }
+});

@@ -6,11 +6,13 @@ import {
   BUDGET_SCHEMA_URI,
   compareDesignsPrompt,
   GUIDE_TEXT,
+  LAST_COMPILE_DIAGNOSTICS_URI,
+  LAST_COMPILE_URI,
   GUIDE_URI,
   preflightPrompt,
   ZK_BUDGET_SCHEMA,
 } from "./surface.js";
-import { compileContract, compileContractInputSchema, formatCompileResultText, type CompileContractInput } from "./tools/compile.js";
+import { compileContract, compileContractInputSchema, formatCompileResultText, type CompileContractInput, type CompileStructuredResult } from "./tools/compile.js";
 import { circuitStatsInputSchema, getCircuitStats, type CircuitStatsInput } from "./tools/stats.js";
 import { compilerInfoInputSchema, getCompilerInfo, type CompilerInfoInput } from "./tools/compiler-info.js";
 import { devnetStatusInputSchema, getDevnetStatus, type DevnetStatusInput } from "./tools/devnet.js";
@@ -18,6 +20,8 @@ import { getReadiness, readinessInputSchema, type ReadinessInput } from "./tools
 import { compareDesigns, compareDesignsInputSchema, type CompareDesignsInput } from "./tools/compare.js";
 
 export { SERVER_NAME, SERVER_VERSION };
+
+const NO_COMPILE_YET = "Nothing has been compiled in this session yet. Call compile_contract first.";
 
 function asStructured<T extends object>(value: T): Record<string, unknown> {
   return value as unknown as Record<string, unknown>;
@@ -39,6 +43,13 @@ export function createCompactLabServer(): McpServer {
     },
   );
 
+  // Kept in memory for this session only, so it never outlives the client.
+  let lastCompile: { finishedAt: string; result: CompileStructuredResult } | undefined;
+  const rememberCompile = (result: CompileStructuredResult | undefined): void => {
+    if (result === undefined || result.errorCode === "cancelled") return;
+    lastCompile = { finishedAt: new Date().toISOString(), result };
+  };
+
   server.registerTool(
     "compile_contract",
     {
@@ -56,8 +67,9 @@ export function createCompactLabServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async (args) => {
-      const result = await compileContract(args as CompileContractInput);
+    async (args, { signal }) => {
+      const result = await compileContract(args as CompileContractInput, { signal });
+      rememberCompile(result);
       const text = formatCompileResultText(result);
       return {
         content: [{ type: "text", text }],
@@ -88,8 +100,8 @@ export function createCompactLabServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async (args) => {
-      const outcome = await getCircuitStats(args as CircuitStatsInput);
+    async (args, { signal }) => {
+      const outcome = await getCircuitStats(args as CircuitStatsInput, { signal });
       return {
         content: [{ type: "text", text: outcome.text }],
         structuredContent: asStructured(outcome.result),
@@ -116,8 +128,9 @@ export function createCompactLabServer(): McpServer {
         openWorldHint: true,
       },
     },
-    async (args) => {
-      const outcome = await getReadiness(args as ReadinessInput);
+    async (args, { signal }) => {
+      const outcome = await getReadiness(args as ReadinessInput, { signal });
+      if ("compile" in outcome.result) rememberCompile(outcome.result.compile);
       return {
         content: [{ type: "text", text: outcome.text }],
         structuredContent: asStructured(outcome.result),
@@ -143,8 +156,8 @@ export function createCompactLabServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async (args) => {
-      const outcome = await compareDesigns(args as CompareDesignsInput);
+    async (args, { signal }) => {
+      const outcome = await compareDesigns(args as CompareDesignsInput, { signal });
       return {
         content: [{ type: "text", text: outcome.text }],
         structuredContent: asStructured(outcome.result),
@@ -231,6 +244,58 @@ export function createCompactLabServer(): McpServer {
     async (uri) => ({
       contents: [{ uri: uri.href, mimeType: "application/json", text: ZK_BUDGET_SCHEMA }],
     }),
+  );
+
+  server.registerResource(
+    "last-compile",
+    LAST_COMPILE_URI,
+    {
+      title: "Last compile",
+      description:
+        "Full result of the last compile_contract (or compiling readiness) call in this session: circuits, k/rows, " +
+        "artifact stats and diagnostics.",
+      mimeType: "application/json",
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            lastCompile ? { compiled: true, ...lastCompile } : { compiled: false, message: NO_COMPILE_YET },
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
+
+  server.registerResource(
+    "last-compile-diagnostics",
+    LAST_COMPILE_DIAGNOSTICS_URI,
+    {
+      title: "Last compile diagnostics",
+      description: "Errors and warnings from the last compile in this session, with file, line and column.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const result = lastCompile?.result;
+      const body =
+        lastCompile && result
+          ? {
+              compiled: true,
+              finishedAt: lastCompile.finishedAt,
+              ok: result.ok,
+              sourcePath: result.sourcePath,
+              ...(result.error !== undefined ? { error: result.error } : {}),
+              ...(result.hint !== undefined ? { hint: result.hint } : {}),
+              diagnostics: result.diagnostics,
+              warnings: result.warnings,
+            }
+          : { compiled: false, message: NO_COMPILE_YET };
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(body, null, 2) }] };
+    },
   );
 
   server.registerPrompt(

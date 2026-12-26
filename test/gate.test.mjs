@@ -104,7 +104,7 @@ test("cost gate passes with no thresholds and with thresholds that are met", () 
   ]);
 });
 
-test("cost gate reports max-k violations per circuit and notes unknown k", () => {
+test("cost gate reports max-k violations per circuit and fails when k is unknown", () => {
   const result = evaluateCostGate(baseStats, undefined, { maxK: 10 });
   assert.equal(result.ok, false);
   assert.deepEqual(
@@ -119,11 +119,13 @@ test("cost gate reports max-k violations per circuit and notes unknown k", () =>
     { name: "unknown", prover: 100, verifier: 50, zkir: 10 },
   ]);
   const withUnknown = evaluateCostGate(partial, undefined, { maxK: 20 });
-  assert.equal(withUnknown.ok, true);
-  assert.deepEqual(withUnknown.notes, [
-    "k is unknown for 1 circuit(s) (unknown); compile them through Compact Lab to record k/rows, otherwise max-k cannot check them.",
-  ]);
-  assert.match(formatCostGateText(withUnknown), /note: k is unknown for 1 circuit\(s\) \(unknown\)/);
+  assert.equal(withUnknown.ok, false);
+  assert.deepEqual(withUnknown.violations.map((violation) => violation.code), ["unknown-k"]);
+  assert.match(formatCostGateText(withUnknown), /  - k is unknown for 1 circuit\(s\) \(unknown\), so max-k cannot check them/);
+
+  // A pure circuit produces no proof, so a missing k is not a gap in the check.
+  partial.circuits[1].proof = false;
+  assert.equal(evaluateCostGate(partial, undefined, { maxK: 20 }).ok, true);
 });
 
 test("cost gate enforces max-prover-bytes against the total of all prover keys", () => {
@@ -216,4 +218,19 @@ test("fail-on-growth ignores shrinking circuits and flags bzkir-only growth via 
   const withRemoved = evaluateCostGate(stable, removed, { failOnGrowth: true });
   assert.equal(withRemoved.ok, true);
   assert.deepEqual(withRemoved.notes, ['circuit "old" was removed']);
+});
+
+test("max-prover-bytes fails when prover keys were never generated", () => {
+  const skipZk = makeStats([{ name: "increment", k: 11, rows: 1200, prover: 0, verifier: 0, zkir: 300 }]);
+  const result = evaluateCostGate(skipZk, undefined, { maxProverBytes: 5000 });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.violations.map((violation) => violation.code), ["missing-prover-keys"]);
+});
+
+test("fail-on-growth fails when neither k nor prover keys can be compared", () => {
+  const before = { k: null, rows: null, prover: 0, verifier: 0, zkir: 300 };
+  const stats = makeStats([{ name: "increment", prover: 0, verifier: 0, zkir: 300 }]);
+  const delta = makeDelta([circuitDelta("increment", "unchanged", before, before)]);
+  const result = evaluateCostGate(stats, delta, { failOnGrowth: true });
+  assert.deepEqual(result.violations.map((violation) => violation.code), ["growth-unverified"]);
 });

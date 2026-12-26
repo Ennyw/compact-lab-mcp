@@ -42,6 +42,7 @@ Check options (target ending in .compact is compiled first; anything else is an 
   --output-dir <dir>        Compiled output directory (with a .compact target)
   --skip-zk                 Faster compile without proving keys (with a .compact target)
   --compiler-version <v>    Toolchain version (+v) for the compact CLI (with a .compact target)
+  --compile-timeout-ms <n>  Compiler timeout in milliseconds (1000-600000, with a .compact target)
   --source <file>           Flag stale builds when checking an output dir against its .compact source
   --baseline <dir>          Compare against another compiled output
   --budget <file>           Enforce zk-budget.json per-circuit maxK ceilings
@@ -234,6 +235,7 @@ async function runCheck(argv: string[]): Promise<number> {
     [
       "--output-dir",
       "--compiler-version",
+      "--compile-timeout-ms",
       "--baseline",
       "--budget",
       "--source",
@@ -266,6 +268,14 @@ async function runCheck(argv: string[]): Promise<number> {
   }
 
   const isSource = target.toLowerCase().endsWith(".compact");
+  const compileTimeoutRaw = values.get("--compile-timeout-ms");
+  if (compileTimeoutRaw !== undefined && !isSource) {
+    throw new CliUsageError("--compile-timeout-ms only applies when the check target is a .compact source");
+  }
+  const compileTimeoutMs =
+    compileTimeoutRaw !== undefined
+      ? parseIntegerOption("--compile-timeout-ms", compileTimeoutRaw, 1000, 600000)
+      : undefined;
   const sourceFile = values.get("--source");
   if (isSource && sourceFile !== undefined) {
     throw new CliUsageError("--source only applies when the check target is an output directory");
@@ -292,6 +302,7 @@ async function runCheck(argv: string[]): Promise<number> {
     ...(nodeUrl !== undefined ? { node_url: nodeUrl } : {}),
     ...(indexerUrl !== undefined ? { indexer_url: indexerUrl } : {}),
     ...(proofServerUrl !== undefined ? { proof_server_url: proofServerUrl } : {}),
+    ...(compileTimeoutMs !== undefined ? { compile_timeout_ms: compileTimeoutMs } : {}),
     ...(timeoutMs !== undefined ? { devnet_timeout_ms: timeoutMs } : {}),
   });
 
