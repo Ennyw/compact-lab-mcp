@@ -116,7 +116,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function getCircuitStats(input: CircuitStatsInput): Promise<{
+export async function getCircuitStats(
+  input: CircuitStatsInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<{
   result: CircuitStatsToolResult;
   isError: boolean;
   text: string;
@@ -131,6 +134,7 @@ export async function getCircuitStats(input: CircuitStatsInput): Promise<{
   try {
     current = await computeCircuitStats(outputDir, {
       ...(sourcePath !== undefined ? { sourcePath } : {}),
+      ...options,
     });
   } catch (error) {
     const message = error instanceof StatsError || error instanceof Error ? error.message : String(error);
@@ -145,7 +149,7 @@ export async function getCircuitStats(input: CircuitStatsInput): Promise<{
   let baselineWarnings: string[] | undefined;
   if (baselineDir) {
     try {
-      const baselineStats = await computeCircuitStats(baselineDir);
+      const baselineStats = await computeCircuitStats(baselineDir, options);
       baseline = computeStatsDelta(current, baselineStats);
       baselineWarnings = baselineStats.warnings;
     } catch (error) {

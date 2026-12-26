@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 
 export interface RunOptions {
@@ -6,6 +6,8 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** Stops the command (and everything it started) when aborted. */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -14,6 +16,8 @@ export interface RunResult {
   exitCode: number | null;
   signal: NodeJS.Signals | null;
   timedOut: boolean;
+  /** True when the caller's AbortSignal stopped the command. */
+  cancelled: boolean;
   durationMs: number;
   error?: string;
   stdoutTruncated: boolean;
@@ -56,6 +60,68 @@ export function planSpawn(command: string, args: string[]): SpawnPlan {
   return { file: command, args };
 }
 
+/** Characters that end a quoted cmd.exe argument and could start another command. */
+const CMD_UNSAFE = /["\r\n]/;
+
+const running = new Set<ChildProcess>();
+const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Kill a command together with everything it started. `compact` runs `compactc`,
+ * which runs `zkir`; killing only the first leaves the others using CPU.
+ */
+function killTree(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    const systemRoot = process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows";
+    spawnSync(path.join(systemRoot, "System32", "taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5_000,
+    });
+  } else {
+    try {
+      // The child leads its own process group (see `detached` below).
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // The group has already exited.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+function killAllRunning(): void {
+  for (const child of running) killTree(child);
+}
+
+function onExitSignal(signal: NodeJS.Signals): void {
+  killAllRunning();
+  for (const name of EXIT_SIGNALS) process.removeListener(name, onExitSignal);
+  process.kill(process.pid, signal);
+}
+
+/**
+ * Commands run in their own process group, so Ctrl-C no longer reaches them by
+ * itself. While any are running, take them down with this process.
+ */
+function track(child: ChildProcess): void {
+  if (running.size === 0) {
+    process.on("exit", killAllRunning);
+    for (const name of EXIT_SIGNALS) process.on(name, onExitSignal);
+  }
+  running.add(child);
+}
+
+function untrack(child: ChildProcess): void {
+  if (!running.delete(child) || running.size > 0) return;
+  process.removeListener("exit", killAllRunning);
+  for (const name of EXIT_SIGNALS) process.removeListener(name, onExitSignal);
+}
+
 /**
  * Run a child process, capture stdout/stderr, enforce a timeout and never
  * reject for a non-zero exit code.
@@ -71,16 +137,18 @@ export function runCommand(
 
   return new Promise((resolve) => {
     const plan = planSpawn(command, args);
-    let stdout = "";
-    let stderr = "";
+    // Decoded once at the end: a chunk can end in the middle of a character.
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let stdoutTruncated = false;
     let stderrTruncated = false;
     let timedOut = false;
+    let cancelled = false;
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
-    let child: ReturnType<typeof spawn>;
+    let child: ChildProcess | undefined;
 
     const append = (chunk: Buffer, which: "stdout" | "stderr") => {
       if (which === "stdout") {
@@ -91,7 +159,7 @@ export function runCommand(
         const room = maxOutputBytes - stdoutBytes;
         const slice = chunk.length > room ? chunk.subarray(0, room) : chunk;
         stdoutBytes += slice.length;
-        stdout += slice.toString("utf8");
+        stdoutChunks.push(slice);
         if (chunk.length > room) stdoutTruncated = true;
       } else {
         if (stderrBytes >= maxOutputBytes) {
@@ -101,7 +169,7 @@ export function runCommand(
         const room = maxOutputBytes - stderrBytes;
         const slice = chunk.length > room ? chunk.subarray(0, room) : chunk;
         stderrBytes += slice.length;
-        stderr += slice.toString("utf8");
+        stderrChunks.push(slice);
         if (chunk.length > room) stderrTruncated = true;
       }
     };
@@ -114,12 +182,15 @@ export function runCommand(
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      if (child) untrack(child);
       resolve({
-        stdout,
-        stderr,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
         exitCode,
         signal,
         timedOut,
+        cancelled,
         durationMs: Date.now() - startedAt,
         ...(error !== undefined ? { error } : {}),
         stdoutTruncated,
@@ -127,11 +198,35 @@ export function runCommand(
       });
     };
 
+    const stop = (reason: string): void => {
+      if (child) killTree(child);
+      // Give the close event a moment, but do not hang forever if something
+      // outside the process tree still holds the pipes open.
+      setTimeout(() => finish(null, null, reason), 2_000).unref();
+    };
+
+    const onAbort = (): void => {
+      if (settled) return;
+      cancelled = true;
+      stop("Cancelled");
+    };
+
+    if (options.signal?.aborted) {
+      cancelled = true;
+      finish(null, null, "Cancelled");
+      return;
+    }
+    if (plan.windowsVerbatimArguments && args.some((arg) => CMD_UNSAFE.test(arg))) {
+      finish(null, null, "Refusing to pass an argument containing quotes or line breaks to a .cmd/.bat file");
+      return;
+    }
+
     try {
       child = spawn(plan.file, plan.args, {
         cwd: options.cwd,
         env: { ...process.env, ...options.env },
         windowsHide: true,
+        detached: process.platform !== "win32",
         windowsVerbatimArguments: plan.windowsVerbatimArguments ?? false,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -140,6 +235,8 @@ export function runCommand(
       return;
     }
 
+    track(child);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => append(chunk, "stdout"));
     child.stderr?.on("data", (chunk: Buffer) => append(chunk, "stderr"));
 
@@ -148,14 +245,7 @@ export function runCommand(
 
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // The process may have exited between the timer firing and kill().
-      }
-      // Give the close event a moment, but do not hang forever on Windows
-      // where killing a wrapper process may not close its pipes.
-      setTimeout(() => finish(null, null, `Timed out after ${timeoutMs} ms`), 2_000).unref();
+      stop(`Timed out after ${timeoutMs} ms`);
     }, timeoutMs);
   });
 }

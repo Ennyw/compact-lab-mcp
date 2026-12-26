@@ -47,8 +47,8 @@ Paste the `Compact Lab self-test` block into bug reports. Set `COMPACT_LAB_COMPI
 
 ## Known limitations
 
-- `k`/`rows` measurement needs the toolchain's `zkir`/`zkir-v3`/`zkir-v4` binary (or `COMPACT_LAB_ZKIR`). When it is unavailable, artifacts still get sizes and integrity checks and `k`/`rows` are reported as unknown (noted explicitly by gates and budgets).
-- The compile cache is keyed by the absolute output path and stored in the OS temp directory; `circuit_stats` on copied artifacts gets `k`/`rows` by re-measuring the `.zkir` files with `zkir`, or omits them if no matching toolchain binary is found.
+- `k`/`rows` measurement needs the toolchain's `zkir`/`zkir-v3`/`zkir-v4` binary (or `COMPACT_LAB_ZKIR`). When it is unavailable, artifacts still get sizes and integrity checks and `k`/`rows` are reported as unknown, and any gate or budget that needs them fails.
+- The compile cache is keyed by the absolute output path and stored in a per-user directory under the OS temp directory; `circuit_stats` on copied artifacts gets `k`/`rows` by re-measuring the `.zkir` files with `zkir`, or omits them if no matching toolchain binary is found.
 - Windows compilation is exercised with the test double and wrapper mechanism, not yet with a real Compact compiler (no WSL distro on the development machine); Linux and macOS are verified in CI with the real Compact 0.37.0 toolchain.
 - `devnet_status` performs read-only HTTP probes; it does not start Docker or a devnet. A full `midnight-examples` compose devnet and Preprod/Mainnet (with a Blockfrost `project_id`) are not yet exercised in CI.
 - MCP transport is local stdio only; there is no hosted/remote HTTP transport.

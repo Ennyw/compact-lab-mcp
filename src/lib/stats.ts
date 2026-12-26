@@ -484,6 +484,7 @@ export interface CircuitStatsOptions {
    * disables it because it already wrote the measurements to the cache.
    */
   measureWithZkir?: boolean;
+  signal?: AbortSignal;
 }
 
 /**
@@ -733,6 +734,7 @@ export async function computeCircuitStats(
       const measured = await measureCircuitsWithZkir({
         outputDir: root,
         ...(version ? { toolchainVersion: version } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
       });
       if (measured.ok) {
         const byName = new Map(measured.circuits.map((circuit) => [circuit.name, circuit]));
@@ -889,7 +891,9 @@ export function computeStatsDelta(
         (delta.rows.delta !== null && delta.rows.delta !== 0) ||
         delta.proverBytes.delta !== 0 ||
         delta.verifierBytes.delta !== 0 ||
-        delta.zkirBytes.delta !== 0)
+        delta.zkirBytes.delta !== 0 ||
+        // Covers bzkir, which has no per-circuit delta of its own.
+        delta.totalCircuitBytes.delta !== 0)
     ) {
       delta.status = "changed";
     }

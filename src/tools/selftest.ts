@@ -13,9 +13,10 @@ import { compileContract } from "./compile.js";
 
 /**
  * Minimal contract used only by the compile self-test. Mirrors
- * examples/hello.compact; pragma 0.29 is accepted by current toolchains.
+ * examples/hello.compact. The pragma is open-ended because an exact version makes
+ * the probe fail on every new language release, on a perfectly good toolchain.
  */
-export const SELF_TEST_SOURCE = `pragma language_version 0.29;
+export const SELF_TEST_SOURCE = `pragma language_version >= 0.20;
 
 export ledger message: Opaque<"string">;
 

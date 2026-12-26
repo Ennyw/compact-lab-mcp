@@ -14,9 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Pinned to the toolchain currently used by midnight-examples / Midnight docs
-  # (December 2026): Compact compiler 0.37.0, language 0.29, proof server 9.0.2.
-  COMPACT_VERSION: "0.37.0"
   PROOF_SERVER_IMAGE: "midnightntwrk/proof-server:9.0.2"
 
 jobs:
@@ -27,6 +24,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22]
+        include:
+          # Oldest version package.json allows, and the newest LTS.
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 24 }
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -51,7 +52,7 @@ jobs:
       # Package the tarball the way npm would and run the installed binary so
       # missing files, shebang or bin regressions fail before publishing.
       - name: Verify npm package contents
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: |
           set -euo pipefail
           mkdir -p build-pack/app
@@ -63,12 +64,17 @@ jobs:
           ./node_modules/.bin/compact-lab-mcp --help | head -n 8
 
   real-toolchain:
-    name: Real Compact toolchain (${{ matrix.os }})
+    name: Real Compact ${{ matrix.compact }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - { os: ubuntu-latest, compact: "0.37.0" }
+          - { os: ubuntu-latest, compact: "0.38.0" }
+          - { os: macos-latest, compact: "0.38.0" }
     runs-on: ${{ matrix.os }}
+    env:
+      COMPACT_VERSION: ${{ matrix.compact }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,7 +131,7 @@ jobs:
           set -euo pipefail
           mkdir -p build
 
-          # 1. Real compile, exercising the +0.37.0 toolchain selector.
+          # 1. Real compile, exercising the +<version> toolchain selector.
           node dist/index.js compile examples/hello.compact \
             --output-dir build/hello \
             --compiler-version "$COMPACT_VERSION" \
@@ -280,8 +286,90 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: real-toolchain-artifacts-${{ matrix.os }}
+          name: real-toolchain-artifacts-${{ matrix.os }}-${{ matrix.compact }}
           path: build/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Windows has no native Compact compiler, so Windows users compile through
+  # WSL2. Node runs on Windows here; only the compiler runs inside the distro.
+  windows-wsl:
+    name: Real Compact 0.38.0 (Windows through WSL2)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      COMPACT_VERSION: "0.38.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup WSL2
+        uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 2
+          additional-packages: ca-certificates curl unzip
+
+      - name: Install the Compact toolchain inside WSL
+        shell: wsl-bash {0}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WSLENV: GITHUB_TOKEN:COMPACT_VERSION
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/midnightntwrk/compact/releases/latest/download/compact-installer.sh | sh
+          bash -lc "compact update $COMPACT_VERSION && compact compile --version"
+
+      - name: Self-test, compile, inspect and gate through WSL
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "build/with space"
+          node dist/index.js doctor --self-test --json > build/doctor.json; echo "$?" > build/doctor.exit
+          node dist/index.js compile examples/hello.compact --output-dir "build/with space/hello" --compiler-version "$COMPACT_VERSION" --json > build/compile.json; echo "$?" > build/compile.exit
+          node dist/index.js stats "build/with space/hello" --source examples/hello.compact --max-k 6 --json > build/stats.json; echo "$?" > build/stats.exit
+          node dist/index.js compile examples/broken.compact --output-dir build/broken --json > build/broken.json; echo "$?" > build/broken.exit
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const json = (name) => JSON.parse(fs.readFileSync(`build/${name}.json`, 'utf8'));
+          const exit = (name) => Number(fs.readFileSync(`build/${name}.exit`, 'utf8'));
+          const doctor = json('doctor');
+          console.log(doctor.selfTest?.report ?? doctor);
+          const compile = json('compile');
+          console.log(JSON.stringify({ ...compile, stats: undefined }, null, 2));
+          assert.equal(doctor.compiler.kind, 'wsl');
+          assert.equal(exit('doctor'), 0);
+          assert.equal(exit('compile'), 0);
+          assert.deepEqual(compile.circuits, [{ name: 'storeMessage', k: 6, rows: 36 }]);
+          assert.equal(compile.stats.totals.mismatchedFiles + compile.stats.totals.missingFiles, 0);
+          assert.ok(compile.stats.totals.proverBytes > 0);
+          assert.equal(exit('stats'), 0);
+          assert.equal(json('stats').stale, false);
+          assert.equal(exit('broken'), 1);
+          assert.equal(json('broken').diagnostics[0].line, 7);
+          console.log('WSL2 CHECKS PASSED');
+          NODE
+
+      - name: Upload WSL output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-wsl-output
+          path: build/*.json
           if-no-files-found: ignore
           retention-days: 14
 

@@ -53,11 +53,14 @@ export interface DevnetStatusFailure {
   endpoints: [];
 }
 
-const SECRET_QUERY_KEY = /^(project_id|projectid|token|apikey|api_key|access_token|key)$/i;
+const SECRET_QUERY_KEY = /^(project_id|projectid|token|apikey|api_key|api-key|access_token|key|secret|password)$/i;
 
-/** Mask token-looking query values even in strings that are not valid URLs. */
+/** Mask token-looking query values and URL credentials, even in strings that are not valid URLs. */
 export function redactText(text: string): string {
-  return text.replace(/((?:project_id|projectid|token|apikey|api_key|access_token|key)=)([^&\s"']+)/gi, "$1***");
+  return text
+    .replace(/((?:project_id|projectid|token|apikey|api_key|api-key|access_token|key|secret|password)=)([^&\s"']+)/gi, "$1***")
+    .replace(/(\/\/[^/\s:@]*:)[^/\s@]+@/g, "$1***@")
+    .replace(/(\/\/)[^/\s:@]+@/g, "$1***@");
 }
 
 export function redactUrl(raw: string): string {
@@ -72,6 +75,10 @@ export function redactUrl(raw: string): string {
     }
     if (url.password) {
       url.password = "***";
+      changed = true;
+    } else if (url.username) {
+      // A lone username is how some providers carry an access token.
+      url.username = "***";
       changed = true;
     }
     return changed ? url.toString() : raw;
@@ -160,9 +167,9 @@ export function describeFetchError(error: unknown, timeoutMs: number): string {
       return `TLS error (${code})`;
     }
     if (code) return code;
-    return error.message || error.name;
+    return redactText(error.message || error.name);
   }
-  return String(error);
+  return redactText(String(error));
 }
 
 interface FetchOutcome {
@@ -172,12 +179,44 @@ interface FetchOutcome {
   error?: string;
 }
 
-async function fetchSafe(url: string, init: RequestInit, timeoutMs: number): Promise<FetchOutcome> {
+const MAX_BODY_BYTES = 64 * 1024;
+
+/** Read at most MAX_BODY_BYTES; probes only need a small JSON document. */
+async function readBody(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop early cancels the rest of the download.
+  for await (const chunk of response.body) {
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size >= MAX_BODY_BYTES) break;
+  }
+  return Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES).toString("utf8");
+}
+
+/** fetch() rejects URLs with credentials, so send them as a Basic auth header. */
+function splitCredentials(raw: string): { url: string; headers: Record<string, string> } {
+  const url = new URL(raw);
+  if (!url.username && !url.password) return { url: raw, headers: {} };
+  const credentials = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  url.username = "";
+  url.password = "";
+  return { url: url.toString(), headers: { authorization: `Basic ${Buffer.from(credentials).toString("base64")}` } };
+}
+
+async function fetchSafe(url: string, init: { method: string; headers: Record<string, string>; body?: string }, timeoutMs: number): Promise<FetchOutcome> {
   const startedAt = Date.now();
   try {
-    const response = await fetch(url, { ...init, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
-    // Keep at most ~64 KB of the body; probes only need a small JSON document.
-    const text = (await response.text()).slice(0, 64 * 1024);
+    const target = splitCredentials(url);
+    const response = await fetch(target.url, {
+      ...init,
+      headers: { ...init.headers, ...target.headers },
+      redirect: "follow",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    // Error pages can echo the request URL, so never keep a token from one.
+    const text = redactText(await readBody(response));
     return { response, text, latencyMs: Date.now() - startedAt };
   } catch (error) {
     return { latencyMs: Date.now() - startedAt, error: describeFetchError(error, timeoutMs) };
@@ -353,9 +392,13 @@ async function probeProofServer(
   timeoutMs: number,
 ): Promise<{ probe: EndpointProbe; version?: string }> {
   const startedAt = Date.now();
-  const base = rawUrl.trim().replace(/\/+$/, "");
+  const routeUrl = (route: string): string => {
+    const url = new URL(rawUrl.trim());
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/${route}`;
+    return url.toString();
+  };
   const get = (path: string): Promise<FetchOutcome> =>
-    fetchSafe(`${base}/${path}`, { method: "GET", headers: { accept: "application/json, text/plain" } }, timeoutMs);
+    fetchSafe(routeUrl(path), { method: "GET", headers: { accept: "application/json, text/plain" } }, timeoutMs);
 
   let endpoint = "health";
   let res = await get("health");

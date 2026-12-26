@@ -43,7 +43,8 @@ export class BudgetError extends Error {
 export interface BudgetViolation {
   circuit: string;
   maxK: number;
-  actualK: number;
+  /** Null when k could not be measured, which also fails the budget. */
+  actualK: number | null;
   message: string;
 }
 
@@ -211,9 +212,9 @@ export function parseBudget(
 }
 
 /**
- * Enforce declared per-circuit `maxK` ceilings. Only circuits whose `k` is
- * known can be checked (k/rows come from compiling through Compact Lab, the
- * same limitation nite-zk works around by running zkir itself).
+ * Enforce declared per-circuit `maxK` ceilings. A declared circuit whose `k`
+ * could not be measured fails the budget: "not checked" must not look like
+ * "within budget".
  */
 export function evaluateBudget(stats: CircuitStatsResult, budget: ParsedBudget): BudgetGateResult {
   const violations: BudgetViolation[] = [];
@@ -227,10 +228,19 @@ export function evaluateBudget(stats: CircuitStatsResult, budget: ParsedBudget):
       continue;
     }
     if (circuit.k === undefined) {
-      notes.push(
-        `k is unknown for circuit "${name}" (budget maxK ${entry.maxK}); ` +
-          "compile through Compact Lab to record k/rows so the budget can check it",
-      );
+      // Pure circuits produce no proof, so there is nothing to hold to a ceiling.
+      if (circuit.proof === false) {
+        notes.push(`circuit "${name}" produces no proof, so its budget (maxK ${entry.maxK}) does not apply`);
+        continue;
+      }
+      violations.push({
+        circuit: name,
+        maxK: entry.maxK,
+        actualK: null,
+        message:
+          `circuit "${name}": k is unknown, so budget maxK ${entry.maxK} cannot be checked; ` +
+          "install the matching Compact toolchain or set COMPACT_LAB_ZKIR so k can be measured",
+      });
       continue;
     }
     if (circuit.k > entry.maxK) {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { compileCachePath } from "../dist/lib/cache.js";
 import { computeCircuitStats } from "../dist/lib/stats.js";
-import { parseZkirReport } from "../dist/lib/zkir.js";
+import { measureCircuitsWithZkir, parseZkirReport } from "../dist/lib/zkir.js";
 import { compileContract } from "../dist/tools/compile.js";
 import {
   fakeCompilerPath,
@@ -72,7 +72,7 @@ test("compileContract measures k/rows with zkir when the compiler omits them", a
           .map((line) => JSON.parse(line));
         assert.equal(calls.length, 1);
         assert.equal(calls[0].args[0], "mock-compile-many");
-        assert.equal(path.basename(calls[0].args[1]), "zkir");
+        assert.notEqual(calls[0].args[1], path.join(result.outputDir, "zkir"), "zkir runs on a copy");
 
         // Cache hit: stats needs no second zkir run.
         const outputDir = path.join(dir, "out", "a");
@@ -132,6 +132,28 @@ test("compileContract warns (but still succeeds) when zkir measurement fails", a
         assert.equal(result.ok, true);
         assert.equal(result.circuits.find((circuit) => circuit.name === "increment")?.k, undefined);
         assert.ok(result.warnings.some((warning) => /only 1 were reported/.test(warning)));
+      },
+    );
+  } finally {
+    removeDir(dir);
+  }
+});
+
+test("measuring k/rows leaves the build directory untouched", async () => {
+  const dir = makeTempDir();
+  try {
+    const source = writeProjectSource(dir);
+    await withEnv(
+      { COMPACT_LAB_COMPILER: fakeCompilerPath, COMPACT_LAB_ZKIR: fakeZkirPath, FAKE_COMPACT_MODE: "no-metrics" },
+      async () => {
+        const { outputDir } = await compileContract({ source_path: source });
+        const zkirDir = path.join(outputDir, "zkir");
+        // A build made without keys has no .bzkir files.
+        for (const name of fs.readdirSync(zkirDir)) if (name.endsWith(".bzkir")) fs.rmSync(path.join(zkirDir, name));
+        const before = fs.readdirSync(zkirDir);
+        const measured = await measureCircuitsWithZkir({ outputDir });
+        assert.equal(measured.ok, true, measured.error);
+        assert.deepEqual(fs.readdirSync(zkirDir), before);
       },
     );
   } finally {

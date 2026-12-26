@@ -22,7 +22,7 @@ import {
   type CircuitStatsResult,
   type StatsDeltaResult,
 } from "../lib/stats.js";
-import { compileContract, type CompileStructuredResult } from "./compile.js";
+import { compileContract, type CompileContractOptions, type CompileStructuredResult } from "./compile.js";
 
 export const readinessInputSchema = {
   source_path: z
@@ -63,6 +63,13 @@ export const readinessInputSchema = {
     .min(1)
     .optional()
     .describe("With source_path: toolchain version (+v) passed to the compact CLI, e.g. +0.37.0."),
+  compile_timeout_ms: z
+    .number()
+    .int()
+    .min(1000)
+    .max(600000)
+    .optional()
+    .describe("With source_path: compiler timeout in milliseconds (default 180000, max 600000)."),
   baseline_dir: z
     .string()
     .min(1)
@@ -121,6 +128,7 @@ export interface ReadinessInput {
   working_dir?: string;
   skip_zk?: boolean;
   compiler_version?: string;
+  compile_timeout_ms?: number;
   baseline_dir?: string;
   budget_file?: string;
   max_k?: number;
@@ -212,6 +220,7 @@ export function formatReadinessText(outcome: ReadinessOutcome): string {
 
 export async function getReadiness(
   input: ReadinessInput,
+  options: CompileContractOptions = {},
 ): Promise<{ result: ReadinessOutcome; isError: boolean; text: string }> {
   if (input.source_path === undefined && input.output_dir === undefined) {
     const failed = failure("Provide source_path (compile first) or output_dir (inspect existing artifacts).");
@@ -247,9 +256,11 @@ export async function getReadiness(
     compile = await compileContract({
       source_path: sourcePath,
       output_dir: outputDir,
+      ...(input.working_dir !== undefined ? { working_dir: baseDir } : {}),
+      ...(input.compile_timeout_ms !== undefined ? { timeout_ms: input.compile_timeout_ms } : {}),
       ...(input.skip_zk !== undefined ? { skip_zk: input.skip_zk } : {}),
       ...(input.compiler_version !== undefined ? { compiler_version: input.compiler_version } : {}),
-    });
+    }, options);
     if (!compile.ok) {
       const details = [
         ...formatDiagnostics(compile.diagnostics),
@@ -280,7 +291,7 @@ export async function getReadiness(
     stats = compile.stats;
     if (!stats) {
       try {
-        stats = await computeCircuitStats(outputDir);
+        stats = await computeCircuitStats(outputDir, options);
       } catch (error) {
         const summary = `artifacts could not be inspected after compile: ${messageOf(error)}`;
         checks.push({ id: "artifacts", ok: false, blocking: true, summary });
@@ -304,6 +315,7 @@ export async function getReadiness(
         input.source_file !== undefined ? path.resolve(baseDir, input.source_file) : undefined;
       stats = await computeCircuitStats(outputDir, {
         ...(sourceFile !== undefined ? { sourcePath: sourceFile } : {}),
+        ...options,
       });
     } catch (error) {
       const failed = failure(`Artifact inspection failed: ${messageOf(error)}`, outputDir);
@@ -360,13 +372,29 @@ export async function getReadiness(
     });
   } else if (stats.stale === false) {
     checks.push({ id: "freshness", ok: true, blocking: true, summary: "artifacts are newer than the source" });
+  } else if (sourcePath === undefined && input.source_file !== undefined) {
+    checks.push({
+      id: "freshness",
+      ok: false,
+      blocking: true,
+      summary: "source_file could not be read, so the build could not be checked against it",
+      details: [`Source: ${stats.sourcePath ?? input.source_file}`],
+    });
+  }
+
+  const unprovable = stats.circuits.filter((circuit) => circuit.proof && circuit.bytes.proverBytes === 0);
+  if (unprovable.length > 0) {
+    warnings.push(
+      `No prover key for ${unprovable.length} circuit(s) (${unprovable.map((circuit) => circuit.name).join(", ")}); ` +
+        "compile without --skip-zk before proving or deploying.",
+    );
   }
 
   // 4. Baseline + cost gates.
   if (input.baseline_dir !== undefined) {
     const baselineDir = path.resolve(baseDir, input.baseline_dir);
     try {
-      const baselineStats = await computeCircuitStats(baselineDir);
+      const baselineStats = await computeCircuitStats(baselineDir, options);
       baseline = computeStatsDelta(stats, baselineStats);
     } catch (error) {
       const failed = failure(`Baseline comparison failed: ${messageOf(error)}`, outputDir);

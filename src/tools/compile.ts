@@ -25,6 +25,7 @@ import {
 import { runCommand } from "../lib/run.js";
 import { computeCircuitStats, type CircuitStatsResult } from "../lib/stats.js";
 import {
+  isValidToolchainVersion,
   listZkirFiles,
   measureCircuitsWithZkir,
   mergeCircuitMetrics,
@@ -86,7 +87,8 @@ export interface CompileStructuredResult {
     | "source_not_found"
     | "compiler_not_found"
     | "compile_failed"
-    | "timeout";
+    | "timeout"
+    | "cancelled";
   error?: string;
   hint?: string;
   sourcePath: string;
@@ -231,7 +233,29 @@ export function formatCompileResultText(result: CompileStructuredResult): string
   return lines.join("\n");
 }
 
-export async function compileContract(input: CompileContractInput): Promise<CompileStructuredResult> {
+/** Explain the most common failure after a toolchain upgrade, which the compiler reports tersely. */
+function languageVersionHint(diagnostics: readonly Diagnostic[]): string | undefined {
+  for (const diagnostic of diagnostics) {
+    const match = /language version (\d+\.\d+)(?:\.\d+)? mismatch/i.exec(diagnostic.message);
+    if (!match) continue;
+    return (
+      `The selected compiler implements Compact language ${match[1]}, which this file's "pragma language_version" does not allow. ` +
+      `If the contract is compatible, change the pragma to accept ${match[1]}; otherwise pass compiler_version ` +
+      "to use the toolchain it was written for."
+    );
+  }
+  return undefined;
+}
+
+export interface CompileContractOptions {
+  /** Stops the compiler when the caller no longer wants the result. */
+  signal?: AbortSignal;
+}
+
+export async function compileContract(
+  input: CompileContractInput,
+  options: CompileContractOptions = {},
+): Promise<CompileStructuredResult> {
   const baseDir = input.working_dir !== undefined ? path.resolve(input.working_dir) : process.cwd();
   const sourcePath = path.resolve(baseDir, input.source_path);
   const defaultOutput = path.join(
@@ -250,6 +274,14 @@ export async function compileContract(input: CompileContractInput): Promise<Comp
     diagnostics: [],
     warnings: [],
   };
+
+  if (input.compiler_version !== undefined && !isValidToolchainVersion(input.compiler_version)) {
+    return {
+      ...baseResult,
+      errorCode: "invalid_input",
+      error: `compiler_version is not a toolchain version (expected something like 0.38.0): ${input.compiler_version}`,
+    };
+  }
 
   if (input.working_dir !== undefined) {
     try {
@@ -355,6 +387,7 @@ export async function compileContract(input: CompileContractInput): Promise<Comp
       cwd: baseDir,
       timeoutMs,
       maxOutputBytes: 4 * 1024 * 1024,
+      ...(options.signal ? { signal: options.signal } : {}),
     }),
     getCompilerVersion(compiler),
   ]);
@@ -385,13 +418,17 @@ export async function compileContract(input: CompileContractInput): Promise<Comp
         source: "stderr",
       });
     }
-    if (run.error) {
+    if (run.error && !run.timedOut) {
       diagnostics.push({ severity: "error", message: run.error, source: "stderr" });
     }
     if (!diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
       diagnostics.push(fallbackDiagnostic(raw.raw || run.error || "Compilation failed"));
     }
-    const errorCode = run.timedOut ? "timeout" : "compile_failed";
+    const errorCode = run.cancelled ? "cancelled" : run.timedOut ? "timeout" : "compile_failed";
+    const couldNotStart = run.error !== undefined && !run.timedOut && !run.cancelled;
+    const hint = couldNotStart
+      ? "The compiler process could not be started. Check COMPACT_LAB_COMPILER or reinstall the toolchain."
+      : languageVersionHint(diagnostics);
     const error = run.timedOut
       ? `Compilation timed out after ${timeoutMs} ms`
       : run.error
@@ -413,7 +450,7 @@ export async function compileContract(input: CompileContractInput): Promise<Comp
       warnings,
       rawOutput: structuredRaw,
       rawOutputTruncated,
-      ...(run.error ? { hint: "The compiler process could not be started. Check COMPACT_LAB_COMPILER or reinstall the toolchain." } : {}),
+      ...(hint ? { hint } : {}),
     };
   }
 
@@ -439,6 +476,7 @@ export async function compileContract(input: CompileContractInput): Promise<Comp
         ...(compiler.wslDistro ? { wslDistro: compiler.wslDistro } : {}),
       },
       timeoutMs: Math.min(timeoutMs, 120_000),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     if (measured.ok) {
       parsed.circuits = mergeCircuitMetrics(parsed.circuits, measured.circuits);
