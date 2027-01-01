@@ -6,7 +6,7 @@ All notable changes to Compact Lab MCP are documented here. The format follows
 
 ## [Unreleased]
 
-## [1.1.0] — 2026-12-26
+## [1.1.0] — 2027-01-01
 
 ### Added
 
