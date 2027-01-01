@@ -4,13 +4,18 @@ The release workflow (`.github/workflows/release.yml`) publishes to npm with
 provenance when a `v*` tag is pushed. The MCP Registry listing is published
 separately from `server.json`.
 
-## Current status (December 2026)
+## Current status (January 2027)
 
 - [x] `compact-lab-mcp@1.0.0` published to npm (local publish, step 4 below).
-- [x] `v1.0.0` git tag and GitHub release (CHANGELOG links to it).
-- [ ] npm Trusted Publisher configured (step 5).
-- [x] MCP Registry listing published: `io.github.Ennyw/compact-lab-mcp` 1.0.0
-      (workflow run `50269461952`, 2026-12-18).
+- [x] npm Trusted Publisher configured (GitHub Actions: `Ennyw/compact-lab-mcp`,
+      `release.yml`, environment `npm`).
+- [x] `compact-lab-mcp@1.1.0` published to npm from GitHub Actions with
+      provenance (`release.yml`, run `53129353371`, 2027-01-01).
+- [x] `v1.0.0` and `v1.1.0` git tags and GitHub releases (CHANGELOG links to
+      them).
+- [x] MCP Registry listings published: `io.github.Ennyw/compact-lab-mcp` 1.0.0
+      (workflow run `50269461952`, 2026-12-18) and 1.1.0 (workflow run
+      `53133350630`, 2027-01-01).
 
 For reference, the first release was cut from a local checkout with:
 
